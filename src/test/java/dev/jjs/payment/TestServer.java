@@ -1,0 +1,83 @@
+package dev.jjs.payment;
+
+import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
+import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
+
+// A separate JVM lets the test discard all application memory without restarting the PG ledger.
+final class TestServer implements AutoCloseable {
+    private static final Pattern PORT = Pattern.compile("Tomcat started on port (\\d+)");
+    private static final JsonMapper JSON = JsonMapper.builder().build();
+    private final HttpClient http = HttpClient.newHttpClient();
+    private final Process process;
+    private final String base;
+
+    TestServer(EmbeddedPostgres postgres, Path log, boolean loseResponse) throws Exception {
+        this(postgres, log, loseResponse, false);
+    }
+
+    TestServer(EmbeddedPostgres postgres, Path log, boolean loseResponse, boolean loseCancel) throws Exception {
+        process = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                "-jar", System.getProperty("payment.jar"), "--spring.profiles.active=mock",
+                "--server.port=0", "--server.address=127.0.0.1", "--spring.output.ansi.enabled=never",
+                "--spring.datasource.url=" + Demo.url(postgres), "--spring.datasource.username=postgres",
+                "--spring.datasource.password=", "--payments.mock.lose-confirm-response=" + loseResponse,
+                "--payments.mock.lose-cancel-response=" + loseCancel)
+                .redirectErrorStream(true).redirectOutput(log.toFile()).start();
+        try {
+            await().atMost(Duration.ofSeconds(60)).until(() -> !process.isAlive() || port(log) != null);
+            assertThat(process.isAlive()).as("Startup log: %s", log).isTrue();
+            base = "http://127.0.0.1:" + port(log);
+        } catch (Exception | AssertionError failure) {
+            close();
+            throw failure;
+        }
+    }
+
+    private String port(Path log) throws IOException {
+        var match = PORT.matcher(Files.readString(log, java.nio.charset.StandardCharsets.ISO_8859_1));
+        return match.find() ? match.group(1) : null;
+    }
+
+    JsonNode post(String path, int status) throws Exception {
+        return request(path, "", status);
+    }
+
+    JsonNode get(String path) throws Exception {
+        return request(path, null, 200);
+    }
+
+    JsonNode request(String path, String body, int... statuses) throws Exception {
+        var builder = HttpRequest.newBuilder(URI.create(base + path)).timeout(Duration.ofSeconds(20));
+        if (body != null) {
+            builder.header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body));
+        }
+        var response = http.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+        assertThat(statuses).as("%s %s %s", path, response.statusCode(), response.body()).contains(response.statusCode());
+        var json = JSON.readTree(response.body());
+        assertThat(json.has("paymentKey")).isFalse();
+        if (response.statusCode() >= 400) {
+            assertThat(json.get("traceId").asString()).isEqualTo(response.headers().firstValue("X-Trace-Id").orElseThrow());
+        }
+        return json;
+    }
+
+    @Override
+    public void close() throws InterruptedException {
+        process.destroyForcibly();
+        assertThat(process.waitFor(15, TimeUnit.SECONDS)).isTrue();
+    }
+}
