@@ -18,6 +18,8 @@ class TraceFilter extends OncePerRequestFilter {
         request.setAttribute("traceId", trace);
         response.setHeader("X-Trace-Id", trace.toString());
         response.setHeader("Cache-Control", "no-store");
+        response.setHeader("Referrer-Policy", "no-referrer");
+        response.setHeader("X-Frame-Options", "DENY");
         chain.doFilter(request, response);
     }
 }

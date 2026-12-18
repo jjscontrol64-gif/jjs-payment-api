@@ -1,6 +1,6 @@
 # JJS Payment API
 
-로컬 1인 실습용 Spring Boot 애플리케이션. 모의 PG에서 주문 생성, 승인, 상세 조회, 전액 취소, 미확정 거래 재조회를 지원한다. 승인과 취소 모두 응답 유실과 앱 재시작 후 조회 복구를 검증했다. 토스 API와 브라우저 결제창은 아직 연결하지 않았다.
+로컬 1인 실습용 Spring Boot 애플리케이션. 10,000원 카드 일시불 주문을 생성하고 승인·조회·전액 취소와 응답 유실 복구를 실습한다. 기본 `mock`과 토스 결제창형 `toss-test`를 지원한다. **실제 토스 테스트 거래와 개발자센터 대조는 키 미설정으로 미수행**이다. 브라우저는 모의 인증으로, 토스 요청은 로컬 대역으로 검증했다.
 
 [기획서](jjs-payment-api-plan.md) · [검토안](jjs-payment-api-review.md) · [진행 기록과 다음 세션 프롬프트](docs/handoff.md)
 
@@ -15,7 +15,18 @@ JDK 17과 첫 빌드의 의존성 다운로드가 필요하다. Gradle Wrapper 9
 
 테스트와 데모는 Zonky가 로컬에 실행하는 임시 PostgreSQL을 사용한다. Docker, 시스템 서비스, 외부 결제 키가 필요 없다. 최초 실행 시 Maven Central에서 플랫폼용 DB 바이너리를 받는다. 임시 DB는 루프백 전용이며 로컬 연결을 신뢰하므로 개인 실습 PC에서 가상 데이터만 사용한다. 앱은 기본적으로 127.0.0.1의 8080 포트를 사용한다. **데모 종료는 첫 터미널에서 Enter**를 누른다. 강제 종료 시 DB 프로세스가 남을 수 있다. 데모를 다시 실행하면 새 DB가 생긴다.
 
-### 응답 유실 시연
+### 브라우저로 실습
+
+데모가 준비되면 [로컬 결제 화면](http://127.0.0.1:8080/)을 연다. 모의 결제에서는 외부 SDK를 불러오지 않는다.
+
+1. **테스트 주문 만들기**를 누르면 주소에 내부 ID가 남는다. 이 주소를 보관하거나 같은 브라우저의 첫 화면에서 최근 주문을 연다. 데모 종료 후 임시 DB가 사라지면 이전 주문은 조회되지 않는다.
+2. **10,000원 결제하기**에서 인증 취소를 선택하면 주문이 결제 대기로 남는다. 다시 인증을 완료하면 데모는 승인 응답 유실을 일으킨다. 주소에 `id`만 남고 이력은 3건이다. 새로고침해도 같은 건수여야 한다.
+3. **PG 결과 다시 확인**을 누르면 결제 완료와 이력 4건이 보인다. 화면의 새로고침은 자체 DB만 읽는다.
+4. **전액 취소하기**에서 가상 사유를 입력하고 취소한다. 데모에서는 취소 확인 중 → 첫 조회 보류 → 두 번째 조회 취소 완료 순으로 진행한다. 최종 이력은 8건이다.
+
+상태별로 허용된 작업만 표시한다. 요청 중에는 버튼을 잠근다. 인증을 시작한 탭의 sessionStorage에서 일회용 값을 확인하고, 주문번호와 금액이 일치할 때만 승인한다. 인증 복귀 시 주소에서 콜백 값을 제거한다. 브라우저의 최근 주문 저장소에는 프로필별 내부 ID만 남긴다. 인증 직후 승인 요청 전 창을 닫았다면 주문이 READY에 머물 수 있다.
+
+### PowerShell로 응답 유실 시연
 
 데모에 `Press Enter`가 표시되면 다른 PowerShell에서 실행한다. 매번 합성한 모의 식별자를 사용한다.
 
@@ -89,7 +100,46 @@ Invoke-RestMethod @cancel
 
 같은 DB에서 재시작한 뒤 보관한 내부 ID로 상세 조회한다. 테스트 전용 의존성과 데모는 배포용 JAR에서 제외된다.
 
+## 토스 테스트 환경
+
+1. [결제창형 가이드](https://docs.tosspayments.com/guides/v2/payment-widget/integration-window)와 [SDK 초기화 문서](https://docs.tosspayments.com/sdk/v2/js/environment)를 기준으로 같은 상점의 **주문서형·결제창형 테스트 키**를 준비한다. `TOSS_CLIENT_KEY`는 `test_gck_`, `TOSS_SECRET_KEY`는 `test_gsk_`로 시작해야 한다. 서버 프로세스 환경변수로만 주입한다. 키를 저장소·실행 인자·채팅·로그에 붙여 넣지 않는다. 누락, 라이브 키, 다른 제품 키는 시작 시 거부한다. 실제로 한 쌍인지 여부는 외부 검증이 필요하다.
+2. 전용 PostgreSQL과 DB 접속 환경변수를 준비한다. 기본 DB URL은 `jdbc:postgresql://127.0.0.1:5432/jjs_payment_toss_test`다. 데모를 종료하고 아래 명령으로 기동한다.
+
+```powershell
+.\gradlew.bat bootRun --args="--spring.profiles.active=toss-test"
+```
+
+3. 로컬 화면의 **토스 테스트** 표시를 확인한다. 주문 생성 후 [결제창형 SDK](https://docs.tosspayments.com/sdk/v2/js/payment-window)에서 카드 일시불을 선택한다. `paymentRequest`에서 카드와 할부 개월 0을 확인한 뒤 인증을 요청한다. 콜백에 쓰는 브라우저 저장소를 허용하고 같은 탭에서 진행한다. 키·콜백 URL·카드 정보가 포함된 네트워크 캡처는 공유하지 않는다.
+4. 승인 완료 후 새로고침과 재진입으로 APPROVED 이벤트 1건을 확인하고, 전액 취소 후 CANCELED 이벤트 1건을 확인한다. 토스 개발자센터 테스트 결제내역의 주문번호·승인액 10,000원·취소액 10,000원·잔액 0·상태를 대조한다. 결과가 불확실하면 기존 주문의 재조회만 사용한다.
+
+| 프로필 | 가맹점 스키마와 Flyway 이력 | 마이그레이션 | PG |
+|---|---|---|---|
+| mock | payment_mock | V1~V4 | mock_pg |
+| toss-test | payment_toss_test | 공통 V1·V3 | 고정된 토스 HTTPS 주소 |
+
+프로필을 동시에 켜거나 스키마 설정이 맞지 않으면 마이그레이션 전에 중단한다. 같은 DB를 공유할 때도 별도의 스키마를 사용한다. 논리 격리이며 DB 사용자 권한까지 분리하려면 각 프로필별 전용 DB와 계정을 사용한다. 서버는 기본 루프백 주소를 유지하고 접근 로그·HTTP 디버그 로그를 켜지 않는다.
+
+### 토스 요청과 보류 정책
+
+[TossPaymentGateway](src/main/java/dev/jjs/payment/TossPaymentGateway.java)는 [코어 API](https://docs.tosspayments.com/reference)의 승인 POST, paymentKey 기반 조회 GET, 취소 POST를 호출한다. [인증과 멱등키](https://docs.tosspayments.com/reference/using-api/authorization)에 따라 서버에서 Basic 인증을 구성하고 POST에만 작업 UUID를 `Idempotency-Key`로 보낸다. 전액 취소에는 금액을 보내지 않는다. 연결 제한 5초, [응답 권장 시간](https://docs.tosspayments.com/resources/glossary/timeout)을 반영한 요청 전체 제한 60초, 처리 중 조회 대기 90초다. 리다이렉트와 자동 POST 재시도는 하지 않는다.
+
+일반 카드의 `cancelRequestId`는 null이어서 취소 사유에 `[작업 UUID] `를 붙인다. 토스에서 입력할 수 있는 사유는 최대 161자다. 조회 응답에서 이 표식이 보존되고 단일 취소 이력의 DONE·전액·잔액 0과 결제 상태 CANCELED가 일치해야 확정한다. 표식 누락·변형은 보류한다. 실제 상점 응답의 표식 보존 여부는 미확인이다.
+
+[오류 코드](https://docs.tosspayments.com/reference/error-codes)는 이력에 아래와 같이 기록한다. 오류 본문의 메시지는 사용자에게 전달하지 않는다. 오류만으로 최종 거절을 확정하지 않고 UNKNOWN으로 보류한다.
+
+| 관찰 | 결과 코드 |
+|---|---|
+| 거래·세션 미발견 / 인증 오류 | NOT_FOUND / PG_AUTH |
+| 멱등 처리 중 / 이미 승인·취소됨 | PG_PENDING / PG_CONFLICT |
+| 카드 거절 / 기타 400 | PG_REJECTED / PG_INVALID_REQUEST |
+| 시간 초과 / 연결 유실 | PG_TIMEOUT / RESPONSE_LOST |
+| 429·5xx·기타 오류 / 잘못된 성공 본문 | UNAVAILABLE / PG_INVALID_RESPONSE |
+
+승인은 검증된 DONE과 일시불 정보·원금 잔액을 확인한다. 검증된 ABORTED·EXPIRED는 FAILED다. 토스 취소 거절 후 원승인 DONE만 확인되면 UNKNOWN으로 유지한다. 모의 PG의 REJECTED에 해당하는 확정 근거가 없으므로 새 취소를 열지 않는다.
+
 ## 현재 API
+
+결제 API 5개 외에 화면 초기화용 `GET /api/checkout`이 프로필, 공개 클라이언트 키(mock은 null), 취소 사유 제한을 반환한다.
 
 | 메서드 | 경로 | 동작 |
 |---|---|---|
@@ -102,7 +152,7 @@ Invoke-RestMethod @cancel
 응답의 `id`와 `lookupUrl`로 기존 주문을 찾는다. `operation`은 최초에 null이며 이후 마지막 작업인 `CONFIRM` 또는 `CANCEL`을 유지한다. `UNKNOWN`일 때 이 값으로 어떤 결과를 기다리는지 구분한다. 상세 조회의 `events`에는 작업, 작업 ID, 전후 상태, 결과 코드, 요청별 traceId와 시각이 있다. 결제 키와 취소 사유는 반환하지 않는다.
 
 - 동일 키와 금액으로 승인 요청을 반복하면 현재 상태를 반환한다. 취소 중이거나 취소 완료된 주문도 마찬가지다. 진행 중인 작업과 미확정 작업에는 202를 반환하며 GET은 항상 조회 성공 시 200이다.
-- 취소는 `PAID`에서만 시작한다. 사유는 공백만으로 구성할 수 없으며 최대 200자다. 금액 등 추가 필드는 400이다. 취소 진행 중에는 사유를 바꿔도 202, 취소 완료 후에는 200과 기존 결과를 돌려준다. 승인 미확정·거절·미승인 주문의 취소와 READY의 재조회는 409다.
+- 취소는 `PAID`에서만 시작한다. 사유는 공백만으로 구성할 수 없으며 최대 길이는 mock 200자, toss-test 161자다. 금액 등 추가 필드는 400이다. 취소 진행 중에는 사유를 바꿔도 202, 취소 완료 후에는 200과 기존 결과를 돌려준다. 승인 미확정·거절·미승인 주문의 취소와 READY의 재조회는 409다.
 - 오류 본문에는 `code`, `message`, `traceId`가 있다. 400은 `INVALID_REQUEST` 또는 `AMOUNT_MISMATCH`, 404는 `PAYMENT_NOT_FOUND`, 409는 `PAYMENT_CONFLICT`, 503은 `STORAGE_UNAVAILABLE`이다. 503 이후에는 기존 주문부터 조회한다.
 
 ## 처리 순서와 복구 한계
@@ -126,10 +176,14 @@ Invoke-RestMethod @cancel
 
 ## 테스트
 
+전체 Java 검증은 `.\gradlew.bat clean build`로 실행한다. SDK 이벤트 대역 테스트는 별도 명령이며 Node.js 22.17에서 패키지 설치 없이 검증했다. 앱 실행에는 Node.js가 필요 없다.
+
 ```powershell
 .\gradlew.bat test --tests '*PaymentRecoveryTest' --rerun-tasks
 .\gradlew.bat test --tests '*PaymentRestartTest' --rerun-tasks
 .\gradlew.bat test --tests '*PaymentCancel*' --tests '*PaymentLateResponseTest' --rerun-tasks
+.\gradlew.bat test --tests '*ProfileIsolationTest' --tests '*TossPaymentGatewayTest' --rerun-tasks
+node --test src/test/js/toss.test.mjs
 ```
 
 각 테스트 클래스가 전용 PostgreSQL을 실행한다. HTTP 테스트는 패키징한 앱을 별도 JVM의 임의 로컬 포트에서 검증한다. 늦은 승인 응답은 같은 JVM에서 실제 서비스와 DB를 사용해 응답 전달 순서를 제어한다. 결과는 `build/reports/tests/test/index.html`과 `build/test-results/test/`에 생성된다. 테스트 중 제약 조건 위반 로그는 중복 키 및 이력 저장 장애를 주입한 결과다.

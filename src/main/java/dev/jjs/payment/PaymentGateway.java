@@ -13,7 +13,10 @@ interface PaymentGateway {
     Result cancel(Cancellation cancellation);
     Result lookup(String paymentKey, UUID operationId);
 
-    enum Issue { RESPONSE_LOST, NOT_FOUND, UNAVAILABLE }
+    default int reasonLimit() { return 200; }
+
+    enum Issue { RESPONSE_LOST, NOT_FOUND, UNAVAILABLE, PG_INVALID_RESPONSE, PG_AUTH, PG_PENDING,
+        PG_CONFLICT, PG_REJECTED, PG_INVALID_REQUEST, PG_TIMEOUT }
 
     class Uncertain extends RuntimeException {
         final Issue issue;

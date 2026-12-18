@@ -75,6 +75,9 @@ class PaymentService {
             if (payment.operation() == Payment.Operation.CANCEL) return payment;
             throw PaymentError.conflict();
         }
+        if (reason.length() > gateway.reasonLimit()) {
+            throw new PaymentError(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "취소 사유가 너무 깁니다.");
+        }
         var claim = store.claimCancellation(payment, clock.instant(), trace);
         if (!claim.acquired()) return claim.payment();
         Payment saved = claim.payment();

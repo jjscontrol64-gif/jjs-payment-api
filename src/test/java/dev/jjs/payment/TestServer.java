@@ -30,13 +30,21 @@ final class TestServer implements AutoCloseable {
     }
 
     TestServer(EmbeddedPostgres postgres, Path log, boolean loseResponse, boolean loseCancel) throws Exception {
-        process = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
-                "-jar", System.getProperty("payment.jar"), "--spring.profiles.active=mock",
+        this(postgres, log, loseResponse, loseCancel, "mock");
+    }
+
+    TestServer(EmbeddedPostgres postgres, Path log, boolean loseResponse, boolean loseCancel, String profile)
+            throws Exception {
+        var builder = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                "-jar", System.getProperty("payment.jar"), "--spring.profiles.active=" + profile,
                 "--server.port=0", "--server.address=127.0.0.1", "--spring.output.ansi.enabled=never",
                 "--spring.datasource.url=" + Demo.url(postgres), "--spring.datasource.username=postgres",
                 "--spring.datasource.password=", "--payments.mock.lose-confirm-response=" + loseResponse,
                 "--payments.mock.lose-cancel-response=" + loseCancel)
-                .redirectErrorStream(true).redirectOutput(log.toFile()).start();
+                .redirectErrorStream(true).redirectOutput(log.toFile());
+        builder.environment().put("TOSS_CLIENT_KEY", "test_gck_" + java.util.UUID.randomUUID());
+        builder.environment().put("TOSS_SECRET_KEY", "test_gsk_" + java.util.UUID.randomUUID());
+        process = builder.start();
         try {
             await().atMost(Duration.ofSeconds(60)).until(() -> !process.isAlive() || port(log) != null);
             assertThat(process.isAlive()).as("Startup log: %s", log).isTrue();

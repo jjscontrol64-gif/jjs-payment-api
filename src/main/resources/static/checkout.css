@@ -1,0 +1,80 @@
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+:root { font-family: "Segoe UI", "Malgun Gothic", sans-serif; color: #172c30; background: #f5f8f9; letter-spacing: -.035em; --green: #05775f; --line: #e2e9ea; --muted: #63747d }
+body, h1, h2, p, ol { margin: 0 }
+.wrap { width: min(100% - 48px, 994px); margin: auto }
+header { background: white; border-bottom: 1px solid var(--line) }
+.bar, .heading, .row, .hero, li div { display: flex; align-items: center; justify-content: space-between; gap: 12px }
+.bar { height: 74px }
+.brand, #mode, footer, button { display: flex; align-items: center; justify-content: center; gap: 9px }
+.brand { font-size: 20px; font-weight: 750; letter-spacing: -.045em }
+.brand svg { width: 34px }
+#mode, .tag, #count { font-size: 13px; font-weight: 650; padding: 6px 11px; border-radius: 20px; background: #eff3f5; color: #516475 }
+#mode, .tag[data-state=PAID] { background: #e5f6f0; color: #03684f }
+#mode:before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #0ba67c }
+.tag[data-state=UNKNOWN], .tag[data-state=CANCELING], .tag[data-state=CONFIRMING] { background: #fff4d8; color: #865615 }
+.tag[data-state=FAILED] { color: #aa353b; background: #ffebed }
+.heading { margin: 48px 0 26px }
+h1 { font-size: 32px; letter-spacing: -.055em }
+h2 { font-size: 19px; letter-spacing: -.045em }
+p { font-size: 15px; color: var(--muted); line-height: 1.65; margin-top: 8px; word-break: keep-all }
+.grid { display: grid; grid-template-columns: 1.1fr 1fr; gap: 22px }
+section, dialog { border: 1px solid var(--line); background: white; border-radius: 22px; padding: 29px; box-shadow: 0 6px 20px #203d4206; min-width: 0 }
+.hero { height: 142px; padding: 0 11px 0 25px; margin-bottom: 28px; border-radius: 16px; background: linear-gradient(112deg,#e7faf1,#d1f6ea); color: #064d41 }
+.hero span { font-size: 14px; font-weight: 600; color: #257465 }
+.hero strong { display: block; font-size: 38px; letter-spacing: -.05em; white-space: nowrap }
+.hero small { margin-left: 4px; font-size: 23px }
+.hero svg { width: 43%; max-height: 100%; filter: drop-shadow(0 7px 5px #16674e1c) }
+dl { display: grid; grid-template-columns: auto 1fr; gap: 17px; font-size: 14px; margin: 21px 0 25px }
+dt { color: var(--muted) }
+dd { margin: 0; text-align: right; font-weight: 600; overflow-wrap: anywhere }
+#number { color: var(--muted); font-size: 13px; font-weight: 500; user-select: all }
+#notice:not(:empty) { margin: 0 0 14px; padding: 12px; border-radius: 10px; font-size: 14px; background: #f5f8f9; color: #425961 }
+button, input { border: 1px solid #d9e3e4; border-radius: 11px; padding: 11px 16px; background: white; color: inherit; font: inherit; font-weight: 600; font-size: 14px; letter-spacing: -.025em; white-space: nowrap }
+button { cursor: pointer; transition: filter .15s }
+button:hover { filter: brightness(.94) }
+button:disabled { opacity: .52; cursor: default }
+.primary, .danger { background: var(--green); color: white; border-color: transparent }
+.danger { background: #b63441 }
+#action { width: 100%; font-size: 16px; min-height: 52px }
+#recent { display: block; margin-top: 13px; color: var(--green); text-align: center; font-size: 14px }
+.history { display: flex; flex-direction: column }
+.history .row { padding-bottom: 20px; border-bottom: 1px solid var(--line) }
+#count { margin-left: 4px; padding: 3px 8px; vertical-align: 2px }
+.subtle { border: none; color: var(--muted); font-size: 13px; padding: 6px 0 6px 6px; gap: 5px }
+.subtle svg, footer svg { width: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round }
+#empty { margin: auto; text-align: center; padding: 48px 0; color: #465c63 }
+#empty svg { width: 74px; display: block; margin: 0 auto 14px }
+#empty p { font-size: 14px; margin-top: 5px }
+ol { list-style: none; padding: 0 0 0 6px; max-height: 408px; overflow: auto }
+li { position: relative; padding: 20px 5px 0 22px; font-size: 14px; line-height: 1.5 }
+li:before, li:after { content: ""; position: absolute; left: 0; background: #d5e2e2 }
+li:before { width: 2px; bottom: -27px; top: 27px }
+li:after { top: 26px; width: 10px; height: 10px; left: -4px; border-radius: 50%; box-shadow: 0 0 0 4px white }
+li:last-child:before { display: none }
+li:last-child:after { background: var(--green); box-shadow: 0 0 0 4px #dcf6ec }
+time, li small { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 12px }
+li small { display: block; margin-top: 4px; letter-spacing: 0 }
+footer { color: var(--muted); font-size: 13px; margin: 24px 0 50px; gap: 6px }
+dialog { width: min(400px, 94vw); color: inherit }
+dialog::backdrop { background: #0d293656 }
+dialog form, dialog form div { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 24px; width: 100% }
+dialog form div { margin-top: 8px }
+dialog input { width: 100%; font-weight: 400 }
+dialog label { font-size: 14px }
+dialog button { flex: 1 }
+@media (max-width: 790px) {
+  .wrap { width: min(100% - 32px, 520px) }
+  .bar { height: 63px }
+  .heading { margin: 28px 0 20px }
+  h1 { font-size: 26px }
+  p { font-size: 14px }
+  .grid { grid-template-columns: 1fr; gap: 16px }
+  section { padding: 20px }
+  .hero { height: 124px; padding-left: 17px }
+  .hero strong { font-size: 30px }
+  .brand { font-size: 17px }
+  .brand svg { width: 29px }
+  #new { padding: 10px }
+  #mode { font-size: 12px }
+}
