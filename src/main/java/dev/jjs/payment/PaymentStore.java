@@ -9,6 +9,8 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import static dev.jjs.payment.Payment.Status.*;
 
@@ -118,5 +120,12 @@ class PaymentStore {
                 """).param(payment.id()).param(operation).param(payment.operationId())
                 .param(previous == null ? null : previous.name()).param(payment.status().name())
                 .param(code).param(trace).update();
+        // The event and row can still roll back together until commit succeeds.
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                PaymentLog.committed(trace, payment, operation, previous, code);
+            }
+        });
     }
 }

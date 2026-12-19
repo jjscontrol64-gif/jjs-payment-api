@@ -83,11 +83,7 @@ final class TestServer implements AutoCloseable {
     }
 
     JsonNode request(String path, String body, int... statuses) throws Exception {
-        var builder = HttpRequest.newBuilder(URI.create(base + path)).timeout(Duration.ofSeconds(20));
-        if (body != null) {
-            builder.header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body));
-        }
-        var response = http.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+        var response = send(path, body, null);
         assertThat(statuses).as("%s %s %s", path, response.statusCode(), response.body()).contains(response.statusCode());
         var json = JSON.readTree(response.body());
         assertThat(json.has("paymentKey")).isFalse();
@@ -95,6 +91,15 @@ final class TestServer implements AutoCloseable {
             assertThat(json.get("traceId").asString()).isEqualTo(response.headers().firstValue("X-Trace-Id").orElseThrow());
         }
         return json;
+    }
+
+    HttpResponse<String> send(String path, String body, String authorization) throws Exception {
+        var builder = HttpRequest.newBuilder(URI.create(base + path)).timeout(Duration.ofSeconds(20));
+        if (authorization != null) builder.header("Authorization", authorization);
+        if (body != null) {
+            builder.header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body));
+        }
+        return http.send(builder.build(), HttpResponse.BodyHandlers.ofString());
     }
 
     @Override

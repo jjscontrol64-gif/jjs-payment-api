@@ -29,6 +29,25 @@ node --test src/test/js/toss.test.mjs src/test/js/recovery.test.mjs
 
 상태별로 허용된 작업만 표시한다. 요청 중에는 버튼을 잠근다. 인증을 시작한 탭의 sessionStorage에서 일회용 값을 확인하고, 주문번호와 금액이 일치할 때만 승인한다. 인증 복귀 시 주소에서 콜백 값을 제거한다. 브라우저의 최근 주문 저장소에는 프로필별 내부 ID만 남긴다. 인증 직후 승인 요청 전 창을 닫았다면 주문이 READY에 머물 수 있다.
 
+### 콘솔에서 결제 흐름 추적하기
+
+PowerShell에서 `.\gradlew.bat demo --console=plain`을 실행하고 브라우저에서 결제를 진행한다. 기본 `demo`와 정상 응답 모드 모두 [PaymentLog](src/main/java/dev/jjs/payment/PaymentLog.java)가 영어로 된 UTF-8 `key=value` 로그를 콘솔에 출력한다. 별도 로그 파일은 만들지 않는다. 애플리케이션 로그는 mock에서 DEBUG 이상, toss-test에서 INFO 이상이다.
+
+아래는 기본 데모 실행 결과에서 시각과 ID를 생략한 예시다.
+
+```text
+WARN  PaymentLog event=pg_finished action=CONFIRM outcome=RESPONSE_LOST durationMs=11
+WARN  PaymentLog event=payment_committed action=CONFIRM from=CONFIRMING to=UNKNOWN code=RESPONSE_LOST amount=10000 version=2
+INFO  PaymentLog event=http_completed method=POST route=/api/payments/confirm status=202 durationMs=214
+INFO  PaymentLog event=pg_finished action=LOOKUP outcome=DONE durationMs=9
+INFO  PaymentLog event=payment_committed action=RECONCILE from=UNKNOWN to=PAID code=APPROVED amount=10000 version=3
+```
+
+- 한 주문은 결과 주소의 `id`와 같은 `paymentId`로 찾는다. `operationId`는 승인 또는 취소와 해당 작업의 재조회를 연결한다. HTTP 요청마다 새로 발급하는 `traceId`는 응답의 `X-Trace-Id`와 같다.
+- `pg_started`와 `pg_finished`는 어댑터 호출과 관찰 결과다. 취소 조회 중 `outcome=DONE`은 원승인을 뜻할 수 있다. DB 커밋 뒤 출력하는 `payment_committed`의 `to`와 `code`로 실제 반영 결과를 확인한다. 장애나 프로세스 종료로 로그가 누락될 수 있으므로 최종 판단에는 상세 API의 DB 이력을 사용한다.
+- `duplicate_request`는 중복 요청에 기존 상태를 반환한 경우다. `lookup_skipped`는 PG 조회가 필요 없거나 아직 기한 전인 경우에 DEBUG로 출력한다. `api_error`의 오류 코드는 같은 요청의 `http_completed`와 함께 확인한다. 시간 단위는 밀리초다.
+- 요청 경로는 컨트롤러의 템플릿만 기록한다. 인증 헤더, 키, 쿼리, 요청·응답 본문, 취소 사유와 예외 메시지를 업무 로그에 넣지 않는다. 알 수 없는 PG 상태는 `UNRECOGNIZED`로 치환한다. HTTP 본문·SQL 바인드 디버그 로그는 켜지 않는다.
+
 ### PowerShell로 응답 유실 시연
 
 데모에 `Press Enter`가 표시되면 다른 PowerShell에서 실행한다. 매번 합성한 모의 식별자를 사용한다.
@@ -212,12 +231,13 @@ $env:TOSS_SECRET_KEY = [Net.NetworkCredential]::new('', (Read-Host 'Test secret 
 
 ## 테스트
 
-2026-12-19 Windows x64에서 PostgreSQL 17.12 통합 테스트와 로컬 HTTP 테스트를 포함해 **Java 50건, JavaScript 8건, 총 58건 통과**. 기존 50건과 신규 8건 모두 실패·오류·건너뜀 0건이다. 실제 토스 테스트 키가 없어 외부 결제창 인증과 개발자센터 대조는 진행하지 않았다.
+2026-12-20 Windows x64에서 PostgreSQL 17.12 통합 테스트와 로컬 HTTP 테스트를 포함해 **Java 53건, JavaScript 8건, 총 61건 통과**. 기존 58건과 로그 검증 3건 모두 실패·오류·건너뜀 0건이다. 실제 토스 결제창 인증과 개발자센터 대조는 미수행이다.
 
 전체 Java 검증은 `.\gradlew.bat clean build`로 실행한다. SDK 이벤트와 보류 안내 테스트는 Node.js 22.17.0에서 별도 실행했다. 앱 실행에는 Node.js가 필요 없다. [5차 검증 기록](docs/handoff.md)에 시나리오별 결과, 결함 재현과 한계를 정리했다.
 
 ```powershell
 .\gradlew.bat test --tests '*PaymentRecoveryTest' --rerun-tasks
+.\gradlew.bat test --tests '*PaymentLoggingTest' --rerun-tasks
 .\gradlew.bat test --tests '*PaymentRestartTest' --rerun-tasks
 .\gradlew.bat test --tests '*PaymentCancel*' --tests '*PaymentLateResponseTest' --rerun-tasks
 .\gradlew.bat test --tests '*ProfileIsolationTest' --tests '*TossPaymentGatewayTest' --rerun-tasks

@@ -97,6 +97,7 @@ class PaymentController {
 
     @ExceptionHandler(PaymentError.class)
     ResponseEntity<ErrorBody> paymentError(PaymentError error, @RequestAttribute UUID traceId) {
+        PaymentLog.error(traceId, error.code);
         return ResponseEntity.status(error.status).body(new ErrorBody(error.code, error.getMessage(), traceId));
     }
 
@@ -104,12 +105,14 @@ class PaymentController {
             MethodArgumentTypeMismatchException.class})
     @ResponseStatus(HttpStatus.BAD_REQUEST)
     ErrorBody invalid(@RequestAttribute UUID traceId) {
+        PaymentLog.error(traceId, "INVALID_REQUEST");
         return new ErrorBody("INVALID_REQUEST", "요청 형식을 확인하세요.", traceId);
     }
 
     @ExceptionHandler({DataAccessException.class, TransactionException.class})
     @ResponseStatus(HttpStatus.SERVICE_UNAVAILABLE)
     ErrorBody unavailable(@RequestAttribute UUID traceId) {
+        PaymentLog.error(traceId, "STORAGE_UNAVAILABLE");
         return new ErrorBody("STORAGE_UNAVAILABLE", "주문 상태를 다시 조회하세요.", traceId);
     }
 }

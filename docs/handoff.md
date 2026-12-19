@@ -1,4 +1,13 @@
-# 2026-12-19 · 5차 개발 및 최종 검증
+# 2026-12-20 · 결제 콘솔 로그 추가
+
+기준 커밋 `edc00da` 이후 [영어 UTF-8 콘솔 로그](../README.md#콘솔에서-결제-흐름-추적하기)를 추가했다. 결제 상태 정책과 DB 스키마는 유지했다. 요청 추적은 traceId, 주문 추적은 paymentId, 승인·취소별 재조회 추적은 operationId를 사용한다.
+
+- Windows x64, 실제 PostgreSQL 17.12에서 `.\gradlew.bat clean build`가 3분 4초에 성공했다. 기존 Java 50건과 [PaymentLoggingTest](../src/test/java/dev/jjs/payment/PaymentLoggingTest.java) 3건, 별도 Node.js 8건을 합쳐 61건 통과, 실패·오류·건너뜀 0건이다.
+- 새 테스트 3건은 구현 전 로그 부재로 실패했다. 추가로 첫 데모의 `nullevent` 접두어를 형식 검사로 재현하고 수정했다. 지연 제약 트리거로 이력 INSERT 후 커밋 실패를 주입해 503과 STORAGE_UNAVAILABLE, 완료 로그 0건을 확인했다. 합성 키·인증 헤더·쿼리·한글 취소 사유·줄바꿈이 포함된 임의 PG 상태가 자식 JVM 콘솔에 노출되지 않았다.
+- 기본 데모에서 브라우저로 승인과 취소 응답 유실을 복구했다. 화면 이력과 DB 커밋 로그가 각각 8건으로 일치했다. 정상 모드에서 PowerShell로 승인과 취소를 두 번씩 요청했다. 각각 PG 호출 1회와 중복 로그 1건, 최종 이력 5건을 확인했다. 두 모드 모두 Enter로 종료했다.
+- 검증 범위는 로컬 앱과 임시 DB다. 실제 토스 테스트 거래와 외부 DB 서버 로그는 확인하지 않았다. 아래 5차 결과의 외부 검증 과제는 그대로 남아 있다.
+
+## 2026-12-19 · 5차 개발 및 최종 검증
 
 [실행 방법](../README.md) · [시연 가이드](demo-guide.md) · [기획서](../jjs-payment-api-plan.md) · [검토안](../jjs-payment-api-review.md)
 

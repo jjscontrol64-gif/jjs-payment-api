@@ -43,7 +43,7 @@ class PaymentService {
             throw new PaymentError(HttpStatus.BAD_REQUEST, "AMOUNT_MISMATCH", "주문 금액과 일치하지 않습니다.");
         }
         if (payment.status() != READY) {
-            return replay(payment, key);
+            return replay(payment, key, trace);
         }
 
         PaymentStore.Claim claim;
@@ -53,7 +53,7 @@ class PaymentService {
             throw PaymentError.conflict();
         }
         if (!claim.acquired()) {
-            return replay(claim.payment(), key);
+            return replay(claim.payment(), key, trace);
         }
         Payment saved = claim.payment();
         var request = new PaymentGateway.Approval(saved.operationId(), saved.orderId(),
@@ -61,10 +61,11 @@ class PaymentService {
         return resolve(saved, "CONFIRM", trace, () -> gateway.confirm(request));
     }
 
-    private Payment replay(Payment payment, String key) {
+    private Payment replay(Payment payment, String key, UUID trace) {
         if (!key.equals(payment.paymentKey())) {
             throw PaymentError.conflict();
         }
+        PaymentLog.duplicate(trace, payment, "CONFIRM");
         return payment;
     }
 
@@ -72,14 +73,20 @@ class PaymentService {
         requireNoTransaction();
         Payment payment = store.byId(id);
         if (payment.status() != PAID) {
-            if (payment.operation() == Payment.Operation.CANCEL) return payment;
+            if (payment.operation() == Payment.Operation.CANCEL) {
+                PaymentLog.duplicate(trace, payment, "CANCEL");
+                return payment;
+            }
             throw PaymentError.conflict();
         }
         if (reason.length() > gateway.reasonLimit()) {
             throw new PaymentError(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "취소 사유가 너무 깁니다.");
         }
         var claim = store.claimCancellation(payment, clock.instant(), trace);
-        if (!claim.acquired()) return claim.payment();
+        if (!claim.acquired()) {
+            PaymentLog.duplicate(trace, claim.payment(), "CANCEL");
+            return claim.payment();
+        }
         Payment saved = claim.payment();
         var request = new PaymentGateway.Cancellation(saved.operationId(), saved.paymentKey(), reason);
         return resolve(saved, "CANCEL", trace, () -> gateway.cancel(request));
@@ -98,9 +105,15 @@ class PaymentService {
         Payment payment = store.byId(id);
         switch (payment.status()) {
             case READY -> throw PaymentError.conflict();
-            case FAILED, PAID, CANCELED -> { return payment; }
+            case FAILED, PAID, CANCELED -> {
+                PaymentLog.skipped(trace, payment);
+                return payment;
+            }
             case CONFIRMING, CANCELING -> {
-                if (!stale(payment)) return payment;
+                if (!stale(payment)) {
+                    PaymentLog.skipped(trace, payment);
+                    return payment;
+                }
             }
             case UNKNOWN -> { /* The gateway call ended without a conclusive result. */ }
         }
@@ -111,11 +124,19 @@ class PaymentService {
     private Payment resolve(Payment expected, String operation, UUID trace,
                             Supplier<PaymentGateway.Result> call) {
         PaymentGateway.Result result;
+        String action = "RECONCILE".equals(operation) ? "LOOKUP" : operation;
+        PaymentLog.pgStarted(trace, expected, action);
+        long start = System.nanoTime();
         try {
             result = call.get();
         } catch (PaymentGateway.Uncertain ex) {
+            PaymentLog.pgFinished(trace, expected, action, start, null, ex.issue);
             return store.finish(expected, UNKNOWN, operation, ex.issue.name(), trace);
+        } catch (RuntimeException failure) {
+            PaymentLog.pgFinished(trace, expected, action, start, null, PaymentGateway.Issue.UNAVAILABLE);
+            throw failure;
         }
+        PaymentLog.pgFinished(trace, expected, action, start, result, null);
 
         if (result == null || result.status() == null) {
             return store.finish(expected, UNKNOWN, operation, "PG_INVALID_RESPONSE", trace);

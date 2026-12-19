@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
+import org.springframework.web.servlet.HandlerMapping;
 
 @Component
 class TraceFilter extends OncePerRequestFilter {
@@ -20,6 +21,17 @@ class TraceFilter extends OncePerRequestFilter {
         response.setHeader("Cache-Control", "no-store");
         response.setHeader("Referrer-Policy", "no-referrer");
         response.setHeader("X-Frame-Options", "DENY");
-        chain.doFilter(request, response);
+        long start = System.nanoTime();
+        boolean completed = false;
+        try {
+            chain.doFilter(request, response);
+            completed = true;
+        } finally {
+            // Use the controller's route template. Never include raw paths, query strings or headers.
+            Object pattern = request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE);
+            if (pattern instanceof String route && route.startsWith("/api/")) {
+                PaymentLog.http(trace, request.getMethod(), route, completed ? response.getStatus() : 500, start);
+            }
+        }
     }
 }

@@ -2,6 +2,8 @@
 
 Windows x64의 개인 실습 PC, JDK 17, 비어 있는 8080 포트가 필요하다. Git으로 내려받은 프로젝트 루트에서 실행한다. 처음에는 Gradle과 의존성을 다운로드한다. Node.js 22.17.0은 JS 테스트에만 사용했다. 외부 키, Docker, PostgreSQL 서비스는 필요 없다.
 
+실행 터미널의 [PaymentLog 출력](../README.md#콘솔에서-결제-흐름-추적하기)에서 `event=payment_committed`와 화면 이력을 대조한다. 정상 흐름은 5건, 응답 유실 후 복구는 8건이다. 새로고침하면 GET 요청의 `http_completed`가 추가되고 결제 상태 변경 건수는 그대로다.
+
 ## 1. 정상 결제와 중복 방지
 
 ```powershell
