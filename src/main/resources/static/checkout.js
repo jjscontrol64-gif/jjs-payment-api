@@ -1,3 +1,5 @@
+import {pendingNotice} from './recovery.js';
+
 const el = id => document.getElementById(id);
 const query = new URLSearchParams(location.search);
 const validId = id => /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id);
@@ -78,7 +80,7 @@ async function read() {
   order = await api(path());
   try { localStorage.setItem(recentKey(), id); } catch { /* The URL also restores this order. */ }
   const code = order.events.at(-1).resultCode;
-  el('notice').textContent = pending() ? '결과가 확정되지 않았습니다. 잠시 후 PG 결과를 다시 확인하세요.'
+  el('notice').textContent = pending() ? pendingNotice(order, config.mode)
     : code === 'CANCEL_REJECTED' ? '취소가 거절되어 원래 결제가 유지됩니다.'
     : order.status === 'FAILED' ? '승인이 거절되었습니다. 새 주문을 만들어 주세요.' : '';
 }

@@ -85,6 +85,14 @@ class PaymentService {
         return resolve(saved, "CANCEL", trace, () -> gateway.cancel(request));
     }
 
+    boolean requiresReview(Payment payment) {
+        return payment.status() == UNKNOWN && stale(payment);
+    }
+
+    private boolean stale(Payment payment) {
+        return !clock.instant().isBefore(payment.startedAt().plus(staleAfter));
+    }
+
     public Payment reconcile(UUID id, UUID trace) {
         requireNoTransaction();
         Payment payment = store.byId(id);
@@ -92,9 +100,7 @@ class PaymentService {
             case READY -> throw PaymentError.conflict();
             case FAILED, PAID, CANCELED -> { return payment; }
             case CONFIRMING, CANCELING -> {
-                if (clock.instant().isBefore(payment.startedAt().plus(staleAfter))) {
-                    return payment;
-                }
+                if (!stale(payment)) return payment;
             }
             case UNKNOWN -> { /* The gateway call ended without a conclusive result. */ }
         }

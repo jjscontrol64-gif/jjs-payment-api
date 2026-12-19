@@ -9,6 +9,7 @@ import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 import tools.jackson.databind.JsonNode;
@@ -35,13 +36,26 @@ final class TestServer implements AutoCloseable {
 
     TestServer(EmbeddedPostgres postgres, Path log, boolean loseResponse, boolean loseCancel, String profile)
             throws Exception {
-        var builder = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
-                "-jar", System.getProperty("payment.jar"), "--spring.profiles.active=" + profile,
+        this(postgres, log, loseResponse, loseCancel, profile, List.of("-jar", System.getProperty("payment.jar")));
+    }
+
+    static TestServer pauseAfterClaim(EmbeddedPostgres postgres, Path log) throws Exception {
+        var classes = Path.of(ClaimPauseApplication.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+        return new TestServer(postgres, log, false, false, "mock", List.of(
+                "-Dloader.path=" + classes, "-Dloader.main=" + ClaimPauseApplication.class.getName(),
+                "-cp", System.getProperty("payment.jar"), "org.springframework.boot.loader.launch.PropertiesLauncher"));
+    }
+
+    private TestServer(EmbeddedPostgres postgres, Path log, boolean loseResponse, boolean loseCancel,
+                       String profile, List<String> launcher) throws Exception {
+        var builder = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString());
+        builder.command().addAll(launcher);
+        builder.command().addAll(List.of("--spring.profiles.active=" + profile,
                 "--server.port=0", "--server.address=127.0.0.1", "--spring.output.ansi.enabled=never",
                 "--spring.datasource.url=" + Demo.url(postgres), "--spring.datasource.username=postgres",
                 "--spring.datasource.password=", "--payments.mock.lose-confirm-response=" + loseResponse,
-                "--payments.mock.lose-cancel-response=" + loseCancel)
-                .redirectErrorStream(true).redirectOutput(log.toFile());
+                "--payments.mock.lose-cancel-response=" + loseCancel));
+        builder.redirectErrorStream(true).redirectOutput(log.toFile());
         builder.environment().put("TOSS_CLIENT_KEY", "test_gck_" + java.util.UUID.randomUUID());
         builder.environment().put("TOSS_SECRET_KEY", "test_gsk_" + java.util.UUID.randomUUID());
         process = builder.start();

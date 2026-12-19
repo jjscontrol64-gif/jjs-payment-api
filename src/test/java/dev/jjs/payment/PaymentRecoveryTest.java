@@ -77,6 +77,26 @@ class PaymentRecoveryTest {
     }
 
     @Test
+    void staleUnknownRequiresReviewWithoutWritingOrAutomaticallyCallingTheGateway() throws Exception {
+        var order = create();
+        var lost = confirm(order, 202);
+        assertThat(lost.has("reviewRequired")).isTrue();
+        assertThat(lost.get("reviewRequired").asBoolean()).isFalse();
+        db.sql("UPDATE payment_mock.payments SET started_at = now() - interval '2 minutes' WHERE order_id = ?")
+                .param(order.orderId()).update();
+        var detail = app.get(order.path());
+        assertThat(detail.get("reviewRequired").asBoolean()).isTrue();
+        assertThat(detail.get("events").size()).isEqualTo(3);
+        assertThat(confirm(order, 202).get("reviewRequired").asBoolean()).isTrue();
+        assertThat(calls("LOOKUP")).isZero();
+        var resolved = app.post(order.reconcile(), 200);
+        assertThat(resolved.get("status").asString()).isEqualTo("PAID");
+        assertThat(resolved.get("reviewRequired").asBoolean()).isFalse();
+        assertOneApproval();
+        assertThat(calls("LOOKUP")).isOne();
+    }
+
+    @Test
     void lostReplyRecoveredByLookupOnly() throws Exception {
         var order = create();
         var first = confirm(order, 202);

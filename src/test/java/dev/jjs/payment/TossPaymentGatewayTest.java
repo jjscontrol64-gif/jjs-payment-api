@@ -12,6 +12,8 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.boot.SpringApplication;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -138,6 +140,30 @@ class TossPaymentGatewayTest {
             assertThatThrownBy(this::confirm).isInstanceOf(PaymentGateway.Uncertain.class).hasMessage(entry[2]);
         }
         assertThat(calls).hasSize(7);
+    }
+
+    @Test
+    void httpRateLimitWithoutJsonIsClassifiedBeforeParsing() {
+        status = 429;
+        response = "";
+        assertThatThrownBy(() -> gateway.lookup("key", operation))
+                .isInstanceOf(PaymentGateway.Uncertain.class).hasMessage("PG_RATE_LIMITED");
+        assertThat(calls).hasSize(1);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"404, NOT_FOUND, NOT_FOUND", "403, INCORRECT_BASIC_AUTH_FORMAT, PG_AUTH",
+            "403, FORBIDDEN_CONSECUTIVE_REQUEST, PG_RATE_LIMITED", "400, PROVIDER_ERROR, UNAVAILABLE",
+            "403, NOT_CANCELABLE_PAYMENT, PG_CONFLICT", "400, REFUND_REJECTED, PG_REJECTED",
+            "400, NOT_MATCHES_REFUNDABLE_AMOUNT, PG_CONFLICT"})
+    void cancelAndLookupErrorsStayUncertain(int http, String code, String expected) {
+        status = http;
+        response = "{\"code\":\"" + code + "\",\"message\":\"private message\"}";
+        assertThatThrownBy(() -> {
+            if (http == 404) gateway.lookup("key", operation);
+            else gateway.cancel(new PaymentGateway.Cancellation(operation, "key", "test"));
+        }).isInstanceOf(PaymentGateway.Uncertain.class).hasMessage(expected);
+        assertThat(calls).hasSize(1);
     }
 
     @Test

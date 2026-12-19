@@ -77,7 +77,8 @@ final class TossPaymentGateway implements PaymentGateway {
         try {
             var response = pending.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
             int status = response.statusCode();
-            if (status >= 500 || status == 429) throw new Uncertain(Issue.UNAVAILABLE);
+            if (status == 429) throw new Uncertain(Issue.PG_RATE_LIMITED);
+            if (status >= 500) throw new Uncertain(Issue.UNAVAILABLE);
             JsonNode data = JSON.readTree(response.body());
             if (data == null || !data.isObject()) throw new Uncertain(Issue.PG_INVALID_RESPONSE);
             if (status != 200) throw new Uncertain(error(status, data.path("code").asString("")));
@@ -100,11 +101,16 @@ final class TossPaymentGateway implements PaymentGateway {
     // Error envelopes lack a verified Payment. Even a rejection requires lookup before a state change.
     private static Issue error(int status, String code) {
         return switch (code) {
-            case "NOT_FOUND_PAYMENT", "NOT_FOUND_PAYMENT_SESSION" -> Issue.NOT_FOUND;
-            case "INVALID_API_KEY", "UNAUTHORIZED_KEY", "FORBIDDEN_REQUEST" -> Issue.PG_AUTH;
+            case "NOT_FOUND", "NOT_FOUND_PAYMENT", "NOT_FOUND_PAYMENT_SESSION" -> Issue.NOT_FOUND;
+            case "INVALID_API_KEY", "UNAUTHORIZED_KEY", "INCORRECT_BASIC_AUTH_FORMAT",
+                    "FORBIDDEN_REQUEST" -> Issue.PG_AUTH;
+            case "FORBIDDEN_CONSECUTIVE_REQUEST" -> Issue.PG_RATE_LIMITED;
+            case "PROVIDER_ERROR" -> Issue.UNAVAILABLE;
             case "IDEMPOTENT_REQUEST_PROCESSING" -> Issue.PG_PENDING;
-            case "ALREADY_PROCESSED_PAYMENT", "ALREADY_CANCELED_PAYMENT" -> Issue.PG_CONFLICT;
-            case "REJECT_CARD_PAYMENT", "REJECT_CARD_COMPANY", "INVALID_REJECT_CARD" -> Issue.PG_REJECTED;
+            case "ALREADY_PROCESSED_PAYMENT", "ALREADY_CANCELED_PAYMENT", "NOT_CANCELABLE_PAYMENT",
+                    "NOT_MATCHES_REFUNDABLE_AMOUNT" -> Issue.PG_CONFLICT;
+            case "REJECT_CARD_PAYMENT", "REJECT_CARD_COMPANY", "INVALID_REJECT_CARD",
+                    "REFUND_REJECTED" -> Issue.PG_REJECTED;
             default -> status == 400 ? Issue.PG_INVALID_REQUEST : Issue.UNAVAILABLE;
         };
     }

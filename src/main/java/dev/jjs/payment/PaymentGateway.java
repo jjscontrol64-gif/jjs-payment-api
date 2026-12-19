@@ -16,7 +16,7 @@ interface PaymentGateway {
     default int reasonLimit() { return 200; }
 
     enum Issue { RESPONSE_LOST, NOT_FOUND, UNAVAILABLE, PG_INVALID_RESPONSE, PG_AUTH, PG_PENDING,
-        PG_CONFLICT, PG_REJECTED, PG_INVALID_REQUEST, PG_TIMEOUT }
+        PG_CONFLICT, PG_REJECTED, PG_INVALID_REQUEST, PG_TIMEOUT, PG_RATE_LIMITED }
 
     class Uncertain extends RuntimeException {
         final Issue issue;

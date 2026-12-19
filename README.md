@@ -133,7 +133,10 @@ Invoke-RestMethod @cancel
 | 멱등 처리 중 / 이미 승인·취소됨 | PG_PENDING / PG_CONFLICT |
 | 카드 거절 / 기타 400 | PG_REJECTED / PG_INVALID_REQUEST |
 | 시간 초과 / 연결 유실 | PG_TIMEOUT / RESPONSE_LOST |
-| 429·5xx·기타 오류 / 잘못된 성공 본문 | UNAVAILABLE / PG_INVALID_RESPONSE |
+| HTTP 429 또는 FORBIDDEN_CONSECUTIVE_REQUEST | PG_RATE_LIMITED |
+| 5xx·PROVIDER_ERROR·기타 오류 / 잘못된 성공 본문 | UNAVAILABLE / PG_INVALID_RESPONSE |
+
+조회 오류 NOT_FOUND도 미발견으로, INCORRECT_BASIC_AUTH_FORMAT은 PG_AUTH로 기록한다. 취소 오류 NOT_CANCELABLE_PAYMENT와 NOT_MATCHES_REFUNDABLE_AMOUNT는 PG_CONFLICT, REFUND_REJECTED는 PG_REJECTED로 분류한다. 이 코드는 조사 단서이며 취소 재요청 허가가 아니다. 요청이 제한되면 연속 조회를 멈춘다.
 
 승인은 검증된 DONE과 일시불 정보·원금 잔액을 확인한다. 검증된 ABORTED·EXPIRED는 FAILED다. 토스 취소 거절 후 원승인 DONE만 확인되면 UNKNOWN으로 유지한다. 모의 PG의 REJECTED에 해당하는 확정 근거가 없으므로 새 취소를 열지 않는다.
 
@@ -159,7 +162,7 @@ Invoke-RestMethod @cancel
 
 1. [PaymentService](src/main/java/dev/jjs/payment/PaymentService.java)가 주문과 입력을 확인한다. [PaymentStore](src/main/java/dev/jjs/payment/PaymentStore.java)가 조건부 UPDATE로 READY → CONFIRMING 또는 PAID → CANCELING 전환에 성공한 요청의 작업 ID, 시작 시각, 상태와 이력을 한 번에 커밋한다. 취소는 승인 키를 보존하고 새 작업 ID를 쓴다.
 2. 가맹점 트랜잭션 밖에서 [PaymentGateway](src/main/java/dev/jjs/payment/PaymentGateway.java)를 호출한다. [모의 PG](src/main/java/dev/jjs/payment/MockPaymentGateway.java)는 `mock_pg.requests`에 호출을 개별 기록한다. 취소 시 `mock_pg.approvals`의 상태·잔액 변경과 `mock_pg.cancellations`의 작업별 결정·사유 저장을 한 SQL 문으로 커밋한다. 데모는 커밋 후 응답 유실 예외를 보낸다. 사유에는 가상 데이터만 쓴다.
-3. 두 번째 가맹점 트랜잭션이 작업 ID·상태·버전을 비교한다. 일치할 때만 상태와 이력을 갱신한다. 경쟁에서 진 요청은 최신 상태를 읽는다. HTTP 요청별 traceId와 PG 작업 ID의 수명은 다르다.
+3. 두 번째 가맹점 트랜잭션이 작업 ID·상태·버전을 비교한다. 일치할 때만 상태와 이력을 갱신한다. 경쟁에서 진 요청은 최신 상태를 읽는다. 확정 재조회 결과를 저장하는 동안 다른 조회가 먼저 보류를 기록했다면, 같은 작업이 여전히 UNKNOWN일 때만 최신 버전으로 DB 갱신을 한 번 더 시도한다. 이 과정에서 PG를 다시 호출하지 않는다. 이미 확정된 상태나 다른 작업은 덮어쓰지 않는다.
 4. `UNKNOWN`은 즉시, `CONFIRMING`과 `CANCELING`은 기본 90초 뒤 수동 재조회할 수 있다. 기한이 지나도 PG 쓰기를 반복하지 않는다. 조회 결과는 주문번호·결제 키·원금·KRW를 대조한 뒤 원래 작업별로 판정한다. 미발견·응답 누락·불일치는 미확정으로 둔다.
 
 | 원래 작업 | 모의 PG에서 확인한 내용 | 결과 |
@@ -172,18 +175,29 @@ Invoke-RestMethod @cancel
 
 두 유실 설정은 각각 켤 수 있다. 모의 취소 유실 시 첫 순차 조회에만 이전 승인 상태를 보여 주며, 이후 조회는 저장한 결정을 반환한다. 기본값은 둘 다 꺼져 있다. 확정 거절은 테스트에서 해당 모의 승인 행의 `reject_cancel`을 설정해 재현한다.
 
-사용자가 돌아오지 않거나 처리권 확보 직후 PG 호출 전에 중단되면 미확정 주문이 계속 남을 수 있다. 자동 대사와 POST 재시도는 없다. 모의 PG는 가맹점과 같은 PostgreSQL의 별도 스키마에 있다. 앱 종료와 가맹점 저장 실패는 재현할 수 있지만 물리 DB 전체 장애, 실제 HTTP 단절과 토스 연동은 별도 검증 대상이다.
+### 확인 보류가 표시될 때
+
+작업 시작 후 `payments.stale-after`(기본 90초)가 지난 시점에 상태가 UNKNOWN이면 결제 API의 `reviewRequired`가 true다. 서버는 응답 시점에 이 값을 계산한다. 열린 화면에서는 새로고침하거나 조회한 뒤 안내가 갱신된다. 확인 보류 자체는 새 상태나 이벤트를 만들지 않는다.
+
+1. 같은 거래를 다시 승인하거나 취소하지 않는다. 결과 페이지의 내부 ID와 주문번호를 보관한다.
+2. 주문번호와 금액을 토스 테스트 결제내역 또는 모의 PG 원장과 대조한다. 승인 미발견은 최종 실패를 뜻하지 않는다. 취소 조회에서 원승인만 보이면 취소 거절 여부도 알 수 없다.
+3. 요청 제한이 풀리거나 거래 내역이 갱신된 뒤 **PG 결과 다시 확인**을 사용한다. 근거가 부족하면 계속 보류한다. DB를 직접 수정해 거래를 확정하지 않는다.
+
+처리권 커밋과 PG 호출 사이에 앱이 종료되면 거래가 끝내 확인되지 않을 수 있다. 자동 대사와 POST 재시도는 없다. 모의 PG는 같은 PostgreSQL의 별도 스키마에 있다. 로컬 HTTP 연결 단절과 JVM 종료는 재현했으며 물리 DB 전체 장애와 실제 토스 연동은 미검증이다.
 
 ## 테스트
 
-전체 Java 검증은 `.\gradlew.bat clean build`로 실행한다. SDK 이벤트 대역 테스트는 별도 명령이며 Node.js 22.17에서 패키지 설치 없이 검증했다. 앱 실행에는 Node.js가 필요 없다.
+2026-12-19 Windows x64에서 PostgreSQL 17.12를 사용한 통합 테스트와 로컬 HTTP 테스트를 포함해 Java 44건, JavaScript 6건이 통과했다. 실패와 건너뜀은 없었다. 실제 토스 테스트 키가 없어 외부 결제창 인증과 개발자센터 대조는 진행하지 않았다.
+
+전체 Java 검증은 `.\gradlew.bat clean build`로 실행한다. SDK 이벤트와 보류 안내 테스트는 마지막 Node.js 명령으로 별도 실행한다. 앱 실행에는 Node.js가 필요 없다. [4차 개발 인수인계 지침](docs/handoff.md#4차-개발-인수인계-지침)에 장애 재현 순서와 판정 기준을 정리했다.
 
 ```powershell
 .\gradlew.bat test --tests '*PaymentRecoveryTest' --rerun-tasks
 .\gradlew.bat test --tests '*PaymentRestartTest' --rerun-tasks
 .\gradlew.bat test --tests '*PaymentCancel*' --tests '*PaymentLateResponseTest' --rerun-tasks
 .\gradlew.bat test --tests '*ProfileIsolationTest' --tests '*TossPaymentGatewayTest' --rerun-tasks
-node --test src/test/js/toss.test.mjs
+.\gradlew.bat test --tests '*PaymentReconcileRaceTest' --tests '*PaymentPreGatewayCrashTest' --rerun-tasks
+node --test src/test/js/toss.test.mjs src/test/js/recovery.test.mjs
 ```
 
-각 테스트 클래스가 전용 PostgreSQL을 실행한다. HTTP 테스트는 패키징한 앱을 별도 JVM의 임의 로컬 포트에서 검증한다. 늦은 승인 응답은 같은 JVM에서 실제 서비스와 DB를 사용해 응답 전달 순서를 제어한다. 결과는 `build/reports/tests/test/index.html`과 `build/test-results/test/`에 생성된다. 테스트 중 제약 조건 위반 로그는 중복 키 및 이력 저장 장애를 주입한 결과다.
+DB 통합 테스트는 전용 PostgreSQL을 실행한다. 앱 HTTP 테스트는 패키징한 앱을 별도 JVM의 임의 로컬 포트에서 검증한다. 늦은 승인 응답과 재조회 경합은 같은 JVM에서 실제 서비스와 DB를 사용해 응답 전달 순서를 제어한다. 토스 API 응답은 로컬 HTTP 대역으로 재현한다. Java 결과는 `build/reports/tests/test/index.html`과 `build/test-results/test/`에 생성된다. 테스트 중 제약 조건 위반 로그는 중복 키 및 이력 저장 장애를 주입한 결과다.

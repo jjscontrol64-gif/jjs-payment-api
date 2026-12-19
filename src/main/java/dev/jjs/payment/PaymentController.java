@@ -40,23 +40,24 @@ class PaymentController {
     }
 
     record View(UUID id, String orderId, String orderName, long amount, Payment.Status status, Payment.Operation operation,
-                String lookupUrl, List<Payment.Event> events) {
-        static View of(Payment payment, List<Payment.Event> events) {
-            return new View(payment.id(), payment.orderId(), payment.orderName(), payment.amount(),
-                    payment.status(), payment.operation(), "/api/payments/" + payment.id(), events);
-        }
+                String lookupUrl, boolean reviewRequired, List<Payment.Event> events) {}
+
+    private View view(Payment payment, List<Payment.Event> events) {
+        return new View(payment.id(), payment.orderId(), payment.orderName(), payment.amount(),
+                payment.status(), payment.operation(), "/api/payments/" + payment.id(),
+                service.requiresReview(payment), events);
     }
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     View create(@RequestAttribute UUID traceId) {
-        return View.of(service.create(traceId), null);
+        return view(service.create(traceId), null);
     }
 
     @GetMapping("/{id}")
     View detail(@PathVariable UUID id) {
         var detail = service.detail(id);
-        return View.of(detail.payment(), detail.events());
+        return view(detail.payment(), detail.events());
     }
 
     @PostMapping("/confirm")
@@ -79,7 +80,7 @@ class PaymentController {
             case CONFIRMING, CANCELING, UNKNOWN -> HttpStatus.ACCEPTED;
             default -> HttpStatus.OK;
         };
-        return ResponseEntity.status(status).body(View.of(payment, null));
+        return ResponseEntity.status(status).body(view(payment, null));
     }
 
     record ErrorBody(String code, String message, UUID traceId) {}

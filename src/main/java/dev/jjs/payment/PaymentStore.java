@@ -84,17 +84,29 @@ class PaymentStore {
 
     @Transactional
     public Payment finish(Payment expected, Payment.Status next, String operation, String code, UUID trace) {
-        var changed = db.sql("""
+        var changed = updateStatus(expected, next);
+        if (changed.isEmpty() && "RECONCILE".equals(operation) && next != UNKNOWN) {
+            // A competing inconclusive lookup may have advanced the version. Reuse the verified
+            // response once, only for the same unresolved operation. Never repeat the gateway call.
+            Payment latest = byId(expected.id());
+            if (latest.status() != UNKNOWN || !expected.operationId().equals(latest.operationId())) {
+                return latest;
+            }
+            expected = latest;
+            changed = updateStatus(expected, next);
+        }
+        if (changed.isEmpty()) return byId(expected.id());
+        event(changed.get(), operation, expected.status(), code, trace);
+        return changed.get();
+    }
+
+    private Optional<Payment> updateStatus(Payment expected, Payment.Status next) {
+        return db.sql("""
                 UPDATE payments SET status = ?, version = version + 1, updated_at = now()
                 WHERE id = ? AND operation_id = ? AND status = ? AND version = ?
                 RETURNING *
                 """).params(next.name(), expected.id(), expected.operationId(), expected.status().name(),
                         expected.version()).query(Payment.class).optional();
-        if (changed.isEmpty()) {
-            return byId(expected.id());
-        }
-        event(changed.get(), operation, expected.status(), code, trace);
-        return changed.get();
     }
 
     private void event(Payment payment, String operation, Payment.Status previous, String code, UUID trace) {
