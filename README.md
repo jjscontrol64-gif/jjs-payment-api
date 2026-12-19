@@ -2,7 +2,7 @@
 
 로컬 1인 실습용 Spring Boot 애플리케이션. 10,000원 카드 일시불 주문을 생성하고 승인·조회·전액 취소와 응답 유실 복구를 실습한다. 기본 `mock`과 토스 결제창형 `toss-test`를 지원한다. **실제 토스 테스트 거래와 개발자센터 대조는 키 미설정으로 미수행**이다. 브라우저는 모의 인증으로, 토스 요청은 로컬 대역으로 검증했다.
 
-[기획서](jjs-payment-api-plan.md) · [검토안](jjs-payment-api-review.md) · [진행 기록과 다음 세션 프롬프트](docs/handoff.md)
+[기획서](jjs-payment-api-plan.md) · [검토안](jjs-payment-api-review.md) · [시연 가이드](docs/demo-guide.md) · [검증 결과와 남은 작업](docs/handoff.md)
 
 ## Windows에서 실행
 
@@ -10,12 +10,15 @@ JDK 17과 첫 빌드의 의존성 다운로드가 필요하다. Gradle Wrapper 9
 
 ```powershell
 .\gradlew.bat clean build
+node --test src/test/js/toss.test.mjs src/test/js/recovery.test.mjs
 .\gradlew.bat demo
 ```
 
 테스트와 데모는 Zonky가 로컬에 실행하는 임시 PostgreSQL을 사용한다. Docker, 시스템 서비스, 외부 결제 키가 필요 없다. 최초 실행 시 Maven Central에서 플랫폼용 DB 바이너리를 받는다. 임시 DB는 루프백 전용이며 로컬 연결을 신뢰하므로 개인 실습 PC에서 가상 데이터만 사용한다. 앱은 기본적으로 127.0.0.1의 8080 포트를 사용한다. **데모 종료는 첫 터미널에서 Enter**를 누른다. 강제 종료 시 DB 프로세스가 남을 수 있다. 데모를 다시 실행하면 새 DB가 생긴다.
 
 ### 브라우저로 실습
+
+아래는 응답 유실 데모다. **정상 승인과 취소**는 별도 DB 설치 없이 `.\gradlew.bat demo --args=normal`로 시연한다. 두 모드는 한 번에 하나씩 실행한다. 정상 모드에서는 인증 성공 직후 이력 3건, 전액 취소 직후 5건이다. [시연 순서와 보류 거래 조사 방법](docs/demo-guide.md)을 참고한다.
 
 데모가 준비되면 [로컬 결제 화면](http://127.0.0.1:8080/)을 연다. 모의 결제에서는 외부 SDK를 불러오지 않는다.
 
@@ -88,7 +91,26 @@ Invoke-RestMethod @cancel
 
 ### 기존 DB로 앱 실행
 
-앱 재시작 후에도 데이터를 유지하려면 전용 로컬 PostgreSQL DB를 준비하고 스키마 생성 권한을 부여한다. 환경변수 `JJS_DB_URL`, `JJS_DB_USER`, `JJS_DB_PASSWORD`를 터미널 외부에서 주입한다. 기본 URL은 `jdbc:postgresql://127.0.0.1:5432/jjs_payment_mock`이다. 테스트용 DB와 가상 식별자만 사용하고 인증 정보는 저장소에 넣지 않는다.
+앱 재시작 후에도 데이터를 유지하려면 전용 로컬 PostgreSQL DB를 준비하고 스키마 생성 권한을 부여한다. 접속 정보는 서버 프로세스 환경변수 `JJS_DB_URL`, `JJS_DB_USER`, `JJS_DB_PASSWORD`로 전달한다. 기본 URL은 `jdbc:postgresql://127.0.0.1:5432/jjs_payment_mock`이다. 테스트용 DB와 가상 식별자만 사용하고 인증 정보는 저장소에 넣지 않는다.
+
+직접 설치한 PostgreSQL 17을 사용한다면 로컬 서비스를 시작하고, 5432 포트의 테스트 인스턴스에 한해 아래 예시로 새 [계정](https://www.postgresql.org/docs/17/app-createuser.html)과 [DB](https://www.postgresql.org/docs/17/app-createdb.html)를 준비한다. PostgreSQL bin 디렉터리가 PATH에 있어야 한다. 이미 있는 DB를 다시 초기화하지 않는다. 아래 CLI 예시는 이번 검증에서 실행하지 않았다.
+
+```powershell
+createuser -h 127.0.0.1 -U postgres --pwprompt jjs_mock
+createdb -h 127.0.0.1 -U postgres --owner=jjs_mock jjs_payment_mock
+# 토스 테스트 전용 인스턴스 또는 별도 DB가 필요한 경우
+createuser -h 127.0.0.1 -U postgres --pwprompt jjs_toss_test
+createdb -h 127.0.0.1 -U postgres --owner=jjs_toss_test jjs_payment_toss_test
+```
+
+실행할 프로필에 맞춰 DB 소유자를 `JJS_DB_USER`에 지정한다. 기본 DB를 쓰면 `JJS_DB_URL`은 생략한다. 비밀번호와 토스 키는 IDE의 비공유 실행 환경이나 아래 PowerShell 세션에서 마스킹 입력으로 설정한다. 환경변수 자체는 프로세스가 읽을 수 있으므로 개인 PC에서만 사용하고 종료 후 해당 세션을 닫는다. DB URL에는 비밀번호를 넣지 않는다.
+
+```powershell
+$env:JJS_DB_USER = 'jjs_mock'  # toss-test에서는 jjs_toss_test
+$env:JJS_DB_PASSWORD = [Net.NetworkCredential]::new('', (Read-Host 'DB password' -AsSecureString)).Password
+```
+
+최초 기동 시 Flyway가 프로필별 스키마와 테이블을 만든다. 외부 DB는 제약 위반 시 SQL 인자와 중복 키를 기록할 수 있다. 테스트 전 DB 관리자와 로그 상세값·바인드 변수 비기록 설정을 확인한다.
 
 ```powershell
 # 정상 승인과 전액 취소
@@ -106,6 +128,9 @@ Invoke-RestMethod @cancel
 2. 전용 PostgreSQL과 DB 접속 환경변수를 준비한다. 기본 DB URL은 `jdbc:postgresql://127.0.0.1:5432/jjs_payment_toss_test`다. 데모를 종료하고 아래 명령으로 기동한다.
 
 ```powershell
+# 위에서 전용 DB 계정과 비밀번호를 설정한 세션에서 실행한다.
+$env:TOSS_CLIENT_KEY = [Net.NetworkCredential]::new('', (Read-Host 'Test client key' -AsSecureString)).Password
+$env:TOSS_SECRET_KEY = [Net.NetworkCredential]::new('', (Read-Host 'Test secret key' -AsSecureString)).Password
 .\gradlew.bat bootRun --args="--spring.profiles.active=toss-test"
 ```
 
@@ -138,7 +163,7 @@ Invoke-RestMethod @cancel
 
 조회 오류 NOT_FOUND도 미발견으로, INCORRECT_BASIC_AUTH_FORMAT은 PG_AUTH로 기록한다. 취소 오류 NOT_CANCELABLE_PAYMENT와 NOT_MATCHES_REFUNDABLE_AMOUNT는 PG_CONFLICT, REFUND_REJECTED는 PG_REJECTED로 분류한다. 이 코드는 조사 단서이며 취소 재요청 허가가 아니다. 요청이 제한되면 연속 조회를 멈춘다.
 
-승인은 검증된 DONE과 일시불 정보·원금 잔액을 확인한다. 검증된 ABORTED·EXPIRED는 FAILED다. 토스 취소 거절 후 원승인 DONE만 확인되면 UNKNOWN으로 유지한다. 모의 PG의 REJECTED에 해당하는 확정 근거가 없으므로 새 취소를 열지 않는다.
+승인은 검증된 DONE과 카드 일시불 정보·원금 잔액을 확인한다. [SDK 선택 정보](https://docs.tosspayments.com/sdk/v2/js/payment-widget)의 CARD 경로에는 간편결제도 포함되므로 easyPay가 있으면 인증을 시작하지 않는다. 서버에서도 DONE의 method가 카드이고 할부 개월이 0인지 검사한다. 검증된 ABORTED·EXPIRED는 FAILED다. 토스 취소 거절 후 원승인 DONE만 확인되면 UNKNOWN으로 유지한다. 모의 PG의 REJECTED에 해당하는 확정 근거가 없으므로 새 취소를 열지 않는다.
 
 ## 현재 API
 
@@ -147,7 +172,7 @@ Invoke-RestMethod @cancel
 | 메서드 | 경로 | 동작 |
 |---|---|---|
 | POST | `/api/payments` | 요청 본문 없이 주문 생성, 201 |
-| POST | `/api/payments/confirm` | orderId, paymentKey, amount 입력. 승인 처리 또는 기존 결과 반환 |
+| POST | `/api/payments/confirm` | 문자열 orderId·paymentKey, 양의 정수 amount 입력. 승인 처리 또는 기존 결과 반환 |
 | GET | `/api/payments/{id}` | 가맹점 DB의 현재 상태와 이벤트 조회, 200 |
 | POST | `/api/payments/{id}/cancel` | `{"cancelReason":"주문 취소"}`만 허용. 전액 취소 확정 또는 최종 거절 시 200, 확인 중 202 |
 | POST | `/api/payments/{id}/reconcile` | 기존 PG 거래 조회. 확정 시 200, 보류 시 202 |
@@ -162,12 +187,12 @@ Invoke-RestMethod @cancel
 
 1. [PaymentService](src/main/java/dev/jjs/payment/PaymentService.java)가 주문과 입력을 확인한다. [PaymentStore](src/main/java/dev/jjs/payment/PaymentStore.java)가 조건부 UPDATE로 READY → CONFIRMING 또는 PAID → CANCELING 전환에 성공한 요청의 작업 ID, 시작 시각, 상태와 이력을 한 번에 커밋한다. 취소는 승인 키를 보존하고 새 작업 ID를 쓴다.
 2. 가맹점 트랜잭션 밖에서 [PaymentGateway](src/main/java/dev/jjs/payment/PaymentGateway.java)를 호출한다. [모의 PG](src/main/java/dev/jjs/payment/MockPaymentGateway.java)는 `mock_pg.requests`에 호출을 개별 기록한다. 취소 시 `mock_pg.approvals`의 상태·잔액 변경과 `mock_pg.cancellations`의 작업별 결정·사유 저장을 한 SQL 문으로 커밋한다. 데모는 커밋 후 응답 유실 예외를 보낸다. 사유에는 가상 데이터만 쓴다.
-3. 두 번째 가맹점 트랜잭션이 작업 ID·상태·버전을 비교한다. 일치할 때만 상태와 이력을 갱신한다. 경쟁에서 진 요청은 최신 상태를 읽는다. 확정 재조회 결과를 저장하는 동안 다른 조회가 먼저 보류를 기록했다면, 같은 작업이 여전히 UNKNOWN일 때만 최신 버전으로 DB 갱신을 한 번 더 시도한다. 이 과정에서 PG를 다시 호출하지 않는다. 이미 확정된 상태나 다른 작업은 덮어쓰지 않는다.
+3. 두 번째 가맹점 트랜잭션이 작업 ID·상태·버전을 비교해 상태와 이력을 함께 갱신한다. 검증된 원응답이나 조회 결과가 보류 기록과 충돌하면 해당 행을 잠그고 최신 버전을 읽는다. 같은 작업이 여전히 UNKNOWN일 때만 갱신한다. PG 대기 중에는 이 잠금을 잡지 않는다. 확정 상태와 다른 작업은 덮어쓰지 않는다.
 4. `UNKNOWN`은 즉시, `CONFIRMING`과 `CANCELING`은 기본 90초 뒤 수동 재조회할 수 있다. 기한이 지나도 PG 쓰기를 반복하지 않는다. 조회 결과는 주문번호·결제 키·원금·KRW를 대조한 뒤 원래 작업별로 판정한다. 미발견·응답 누락·불일치는 미확정으로 둔다.
 
 | 원래 작업 | 모의 PG에서 확인한 내용 | 결과 |
 |---|---|---|
-| 승인 | DONE | PAID |
+| 승인 | DONE, 잔액이 원금과 같고 취소 정보 없음 | PAID |
 | 승인 | ABORTED 또는 EXPIRED | FAILED. 재시도는 새 주문으로 진행 |
 | 취소 | CANCELED, 잔액 0, 같은 작업의 전액 취소 DONE | CANCELED |
 | 취소 | DONE, 원금 전액 유지, 같은 작업의 전액 취소 REJECTED | PAID와 CANCEL_REJECTED 이력. 이후 새 취소 요청만 새 작업 ID로 허용 |
@@ -187,9 +212,9 @@ Invoke-RestMethod @cancel
 
 ## 테스트
 
-2026-12-19 Windows x64에서 PostgreSQL 17.12를 사용한 통합 테스트와 로컬 HTTP 테스트를 포함해 Java 44건, JavaScript 6건이 통과했다. 실패와 건너뜀은 없었다. 실제 토스 테스트 키가 없어 외부 결제창 인증과 개발자센터 대조는 진행하지 않았다.
+2026-12-19 Windows x64에서 PostgreSQL 17.12 통합 테스트와 로컬 HTTP 테스트를 포함해 **Java 50건, JavaScript 8건, 총 58건 통과**. 기존 50건과 신규 8건 모두 실패·오류·건너뜀 0건이다. 실제 토스 테스트 키가 없어 외부 결제창 인증과 개발자센터 대조는 진행하지 않았다.
 
-전체 Java 검증은 `.\gradlew.bat clean build`로 실행한다. SDK 이벤트와 보류 안내 테스트는 마지막 Node.js 명령으로 별도 실행한다. 앱 실행에는 Node.js가 필요 없다. [4차 개발 인수인계 지침](docs/handoff.md#4차-개발-인수인계-지침)에 장애 재현 순서와 판정 기준을 정리했다.
+전체 Java 검증은 `.\gradlew.bat clean build`로 실행한다. SDK 이벤트와 보류 안내 테스트는 Node.js 22.17.0에서 별도 실행했다. 앱 실행에는 Node.js가 필요 없다. [5차 검증 기록](docs/handoff.md)에 시나리오별 결과, 결함 재현과 한계를 정리했다.
 
 ```powershell
 .\gradlew.bat test --tests '*PaymentRecoveryTest' --rerun-tasks

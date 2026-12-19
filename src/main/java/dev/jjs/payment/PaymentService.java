@@ -132,7 +132,10 @@ class PaymentService {
 
     private Payment resolveApproval(Payment expected, String operation, UUID trace, PaymentGateway.Result result) {
         return switch (result.status()) {
-            case "DONE" -> store.finish(expected, PAID, operation, "APPROVED", trace);
+            case "DONE" -> Long.valueOf(expected.amount()).equals(result.balanceAmount())
+                    && result.cancelStatus() == null && result.cancelAmount() == null
+                    ? store.finish(expected, PAID, operation, "APPROVED", trace)
+                    : store.finish(expected, UNKNOWN, operation, "PG_INVALID_RESPONSE", trace);
             case "ABORTED", "EXPIRED" -> store.finish(expected, FAILED, operation, result.status(), trace);
             case "READY", "IN_PROGRESS" -> store.finish(expected, UNKNOWN, operation, "PG_PENDING", trace);
             case "CANCELED", "PARTIAL_CANCELED" ->

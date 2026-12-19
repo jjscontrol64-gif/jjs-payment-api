@@ -85,10 +85,11 @@ class PaymentStore {
     @Transactional
     public Payment finish(Payment expected, Payment.Status next, String operation, String code, UUID trace) {
         var changed = updateStatus(expected, next);
-        if (changed.isEmpty() && "RECONCILE".equals(operation) && next != UNKNOWN) {
-            // A competing inconclusive lookup may have advanced the version. Reuse the verified
-            // response once, only for the same unresolved operation. Never repeat the gateway call.
-            Payment latest = byId(expected.id());
+        if (changed.isEmpty() && next != UNKNOWN) {
+            // A pending lookup advanced the version. Lock only after the PG has replied so
+            // another pending result cannot invalidate the recheck before its update.
+            Payment latest = db.sql("SELECT * FROM payments WHERE id = ? FOR UPDATE")
+                    .param(expected.id()).query(Payment.class).single();
             if (latest.status() != UNKNOWN || !expected.operationId().equals(latest.operationId())) {
                 return latest;
             }

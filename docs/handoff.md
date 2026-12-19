@@ -1,4 +1,89 @@
-# 2026-12-19 · 4차 개발 — 동시 재조회와 PG 호출 전 장애 복구
+# 2026-12-19 · 5차 개발 및 최종 검증
+
+[실행 방법](../README.md) · [시연 가이드](demo-guide.md) · [기획서](../jjs-payment-api-plan.md) · [검토안](../jjs-payment-api-review.md)
+
+**로컬 필수 시나리오 8개 통과. 실제 토스 테스트 거래는 미수행.** 응답 유실과 복구, 동시성, 재시작을 보여 주는 학습용 포트폴리오로 사용할 수 있다. 검토안의 시연 A·B는 완료했고 C가 남았다. 로컬 기능 개발은 종료 가능하다. 전체 완료 판정은 토스 테스트 인증과 거래 대조까지 보류한다. 실결제·공개 배포는 범위 밖이다.
+
+## 재현 기록
+
+- 시작 시 main과 원격 main은 `8d917b8`에서 일치했다. 작업 트리는 깨끗했고 GitHub CLI에서 비공개를 확인했다. 기획서, 검토안, README와 인수인계를 읽고 코드 수정 전 기준 테스트를 실행했다.
+- Windows x64, Gradle Wrapper 9.5.1, JDK 17.0.12 도구 체인, Spring Boot 4.2.1, Node.js 22.17.0. 임시 DB 시작 로그에서 PostgreSQL 17.12를 확인했다. H2 대체 없이 실제 DB를 사용했다.
+- `.\gradlew.bat clean build`와 `node --test src/test/js/toss.test.mjs src/test/js/recovery.test.mjs`를 각각 실행했다. Java 건수는 `build/test-results/test/TEST-*.xml`의 합계다. 브라우저 수동 확인은 아래 자동 테스트에 포함하지 않았다.
+
+| 실행 | Java | JS | 실패 / 오류 / 건너뜀 |
+|---|---:|---:|---|
+| 변경 전, 빌드 2분 36초 | 44 | 6 | 0 / 0 / 0 |
+| 변경 후 Git 추적 파일만 별도 경로로 추출, 빌드 2분 47초 | 50 | 8 | 0 / 0 / 0 |
+| 변경 후 원본 경로, 빌드 2분 29초 | 50 | 8 | 0 / 0 / 0 |
+
+별도 폴더는 기존 프로젝트 빌드 산출물과 로컬 설정 없이 실행했다. 설치된 JDK와 사용자 Gradle 캐시는 공유했다. 빈 PC에서의 최초 다운로드, 별도 설치한 PostgreSQL CLI, 다른 OS는 확인하지 않았다.
+
+## 기획서 필수 시나리오 1~8
+
+각 행의 호출 수는 모의 PG의 requests 원장에서 해당 작업을 집계한 값이다. 로컬 HTTP 대역은 TossPaymentGatewayTest에서 루프백 서버로 검증했다. 대역의 POST와 GET은 외부 거래로 집계하지 않는다.
+
+| 번호와 방법 | 기대 | 실제 관찰 | 판정 | 관련 테스트 | 실제 토스 |
+|---|---|---|---|---|---|
+| 1. 10,000원 주문에 100원·소수 입력 | 400, 승인 0 | READY 유지, 승인 0 | 통과 | PaymentRecoveryTest | 미수행 |
+| 2. 없는 주문·다른 키·다른 주문에 키 재사용 | 404·409, 원승인 보존 | 기존 PAID, 다른 주문 READY, 승인 총 1 | 통과 | PaymentRecoveryTest | 미수행 |
+| 3. PG 쓰기를 막고 승인 10건 동시 시작 | 처리권 1건 | 대기 중 9건 CONFIRMING, 호출 1, 원장 1, PAID 1 | 통과 | PaymentRecoveryTest | 미수행 |
+| 4. 모의 인증 후 브라우저 새로고침과 최근 주문 재진입 | 추가 승인 없음 | 정상 3건, 유실 복구 4건 유지. 각각 APPROVED 1건 | 통과 | 브라우저 수동, PaymentRecoveryTest 반복 요청, toss.test.mjs SDK 대역 | 미수행 |
+| 5. 승인 기록 후 응답 유실 | 조회만으로 PAID | 모의 DONE과 자체 UNKNOWN 대조 후 승인 1·조회 1. HTTP 연결 종료 대역도 POST 1·GET 1 | 통과 | PaymentRecoveryTest, TossPaymentGatewayTest | 미수행 |
+| 6. 승인 이벤트 저장 실패 후 새 JVM | 같은 작업을 조회로 복구 | 503, CONFIRMING 유지, 기한 경과 후 PAID. 승인 1·조회 1 | 통과 | PaymentRestartTest | 미수행 |
+| 7. 동시 취소 2건과 완료 후 반복 | 취소 1회 | CANCELING 관찰, 호출 1·CANCELED 전이 1 | 통과 | PaymentCancelTest | 미수행 |
+| 8. 취소 유실 후 원승인과 취소 결과 순차 조회 | 보류 후 전액 취소 | 첫 DONE에서 재취소 0, 다음 조회 CANCELED. 잔액 0, 취소 1·조회 2. HTTP 대역도 같은 순서 | 통과 | PaymentCancelTest, TossPaymentGatewayTest | 미수행 |
+
+### 브라우저 및 운영자 확인
+
+- 정상 모드에서 모의 인증 취소는 READY 1건과 실패 안내, 성공은 PAID 3건이었다. 두 복귀 주소에는 id만 남았다. 취소 후 이력 5건과 취소 버튼 숨김을 확인했다. 별도 주문의 동일 승인 두 번은 모두 PAID, APPROVED 1건이었다.
+- 기본 데모에서 승인 유실 3 → 조회 복구 4 → 취소 유실 6건이었다. 실제 기본 90초 경과 후 새로고침에서 재요청 금지와 모의 원장 대조 안내를 확인했다. 이력은 6건이었다. 첫 조회로 원승인 안내 7건, 다음 조회로 취소 완료 8건, 새로고침 후 8건이었다. 두 모드 모두 Enter로 앱과 임시 DB를 종료했다.
+- 화면은 좁은 폭에서 단일 열, 넓은 폭에서 주문과 이력 두 열로 표시됐다. 확인 중에는 결제·취소 대신 재조회만 제공한다. 장기 보류 조사와 읽기 전용 SQL은 [시연 가이드](demo-guide.md)에 있다.
+
+## 코드 리뷰와 수정 근거
+
+우선순위는 잘못된 거래 확정과 처리권 소진을 높음, 수동 조회 추가 필요와 진단 정보 노출 가능성을 중간으로 분류했다. 중복 승인·취소가 실제 발생한 사례는 이번 검증에서 관찰하지 않았다. 최종 JUnit XML에서 인증 헤더, 키 형태, 결제 키 쿼리와 중복 키 상세값 패턴 검출은 0건이었다. 외부 로그는 확인하지 않았다. 아래 결함은 각각 추가 테스트의 실패를 확인한 후 수정했다.
+
+| 심각도 | 수정 전 재현과 영향 | 수정 및 재검증 |
+|---|---|---|
+| 높음 | PaymentRecoveryTest에서 숫자형 결제 키를 문자열로 변환해 202로 승인 처리에 진입했다. 잘못된 키가 주문을 선점할 수 있었다. | PaymentController에서 문자열 식별자와 정수 금액을 검증한다. 숫자 키와 NUL이 포함된 키·주문번호는 400, 생성 이력 1건과 PG 호출 0을 확인했다. |
+| 높음 | 모의 DONE, 잔액 0인데도 서비스가 200으로 승인했다. 기존 토스 어댑터에는 잔액 검사가 있었다. | PaymentService가 원금 잔액과 취소 정보 부재를 공통 확인한다. PaymentRecoveryTest에서 202 UNKNOWN, 승인 1회. |
+| 높음 | SDK 대역에서 간편결제도 CARD로 인증을 요청했다. HTTP 대역에서 method가 간편결제여도 카드 일시불 정보만 있으면 DONE을 수용했다. | toss.test.mjs에서 두 선택 객체의 easyPay를 각각 차단했다. TossPaymentGatewayTest에서 결제수단 불일치를 PG_INVALID_RESPONSE로 보류했다. 외부 인증 자체는 미확인이다. |
+| 중간 | PaymentReconcileRaceTest에서 보류 2건이 차례로 버전을 바꾸면 확정 조회의 두 번째 갱신까지 실패했다. 조기 NOT_FOUND 뒤 원승인이 도착할 때도 PAID 대신 UNKNOWN이었다. | PaymentStore.finish가 확정 결과 저장 경합 시에만 FOR UPDATE로 최신 행을 잠그고 같은 작업의 UNKNOWN을 다시 검사한다. 두 경우 모두 PAID 한 번으로 끝났다. |
+| 중간 | SDK 초기화 예외 원문이 화면에 전달될 수 있었다. toss.test.mjs에서 가상 오류 원문을 확인했다. | SDK 경계에서 자체 작성 문구만 허용했다. 대역의 오류 세부 문자열은 전달되지 않았다. 실제 인증 정보 유출을 관찰한 것은 아니다. |
+
+### 동시성, 장애와 이력
+
+- 재조회 4건 중 확정 1건과 늦은 보류 1건을 멈추고 보류 2건을 순차로 저장했다. 두 번째 보류는 이력 INSERT 직전 DB 잠금으로 정지시켜 확정 처리와 경합시켰다. 승인 1·조회 4, CREATED → CLAIMED → RESPONSE_LOST → PG_PENDING → PG_PENDING → APPROVED를 확인했다. 최종 PAID 뒤 도착한 보류는 이력을 바꾸지 않았다. 이력은 커밋된 상태 변경의 기록이며 PG 호출 전수 기록은 별도 원장이다.
+- PaymentLateResponseTest와 PaymentReconcileRaceTest에서 이전 승인 성공과 이전 취소 거절이 이후 작업을 덮지 않았다. 취소 보류·확정의 두 전달 순서도 통과했다. 작업 UUID와 상태·버전을 계속 검증한다.
+- PaymentRecoveryTest에서 재조회 확정 이력 INSERT를 막고 해당 임시 PostgreSQL 세션만 종료했다. 503과 UNKNOWN 3건 유지, 같은 앱의 다음 조회로 PAID 4건을 확인했다. 승인 1·조회 2였다. 서버 전체 장애나 디스크 손상은 재현하지 않았다.
+- PaymentRestartTest와 PaymentCancelRestartTest는 승인·취소 각각 DB 결과 저장 실패 후 JVM 재시작, PG 쓰기 1·조회 1을 확인했다. PaymentPreGatewayCrashTest는 처리권 커밋 직후 JVM 종료 후 각 작업 PG 쓰기 0·조회 2, NOT_FOUND와 CANCEL_PENDING 보류를 확인했다. 새 작업 발급이나 자동 POST 재전송은 없다.
+- 처리권과 결과 저장은 각각 짧은 트랜잭션이다. PG 대기 중 DB 행 잠금을 잡지 않는다. 상세 조회는 REPEATABLE_READ로 행과 이력을 읽는다. PaymentGateway, Flyway V1~V4와 프로필 격리를 유지했다. ProfileIsolationTest는 합성 키로 동일 DB의 두 스키마와 양방향 404, 모의 PG 호출 0, 토스 스키마 V1·V3을 확인했다.
+
+## 공식 자료 대조와 검증 한계
+
+2026-12-19에 다음 문서를 대조했다.
+
+- [결제창형 가이드](https://docs.tosspayments.com/guides/v2/payment-widget/integration-window)와 [SDK](https://docs.tosspayments.com/sdk/v2/js/payment-window)의 widgets, setAmount, renderPaymentWindow, paymentRequest, requestPayment 및 같은 탭 복귀를 확인했다. [선택 정보](https://docs.tosspayments.com/sdk/v2/js/payment-widget)에서는 앱카드·간편결제도 CARD 경로이며 일시불은 0이다. 이 프로젝트에서는 일반 카드 일시불만 허용한다.
+- [코어 API](https://docs.tosspayments.com/reference)의 승인 POST, 결제 키 조회 GET, 전액 취소 POST와 금액 생략, 사유 200자, 일반결제 cancelRequestId의 null을 대조했다. 사유 앞 39자를 쓰는 작업 UUID는 자체 규칙이다. 로컬 HTTP 대역의 동일·다른 UUID 판별을 확인했다. 외부 보존 보장은 없다.
+- [인증과 멱등키](https://docs.tosspayments.com/reference/using-api/authorization), [타임아웃](https://docs.tosspayments.com/resources/glossary/timeout), [오류 코드](https://docs.tosspayments.com/reference/error-codes)를 대조했다. POST에만 작업 UUID를 사용한다. 15일 경과도 재전송 근거가 아니다. 권장 읽기 시간은 60초이고 구현은 연결 5초, 본문을 포함한 전체 요청 60초라 읽기 여유가 더 짧을 수 있다. 90초는 처리 중 조회 허용 기준이다. 단축 타임아웃, 연결 종료, 307과 오류 응답은 루프백에서만 검증했다.
+- TOSS_CLIENT_KEY와 TOSS_SECRET_KEY가 프로세스·사용자·시스템 환경에 모두 없었다. 실제 전용 DB, 상점 키 쌍, TLS, SDK, 카드 인증, 성공·실패 복귀, 승인·조회·전액 취소, 중복 요청, UUID 보존, 개발자센터 대조는 미수행이다. [테스트 환경](https://docs.tosspayments.com/guides/v2/get-started/environment) 거래도 실출금·정산·운영 안정성을 입증하지 않는다.
+- 수동 조회에 의존하므로 호출 직전 장애는 장기 미확정으로 남을 수 있다. 취소 최종 거절 후 새 요청 의도와 지연된 클라이언트 반복 요청을 구분하는 별도 키는 없다. 토스 오류나 원승인만으로 재취소를 허용하지 않는다. 단일 사용자 루프백 한정이며 운영 인증·거래별 권한, 외부 DB 로그 설정과 물리 장애 대응은 검증 범위 밖이다.
+
+## 남은 작업과 종료 기준
+
+실제 테스트 상점 시연과 응답 차이 수정에 개발자 단독 **2~5시간**, Codex 병행 시 사람 **1~3시간**으로 추정한다. 키 발급·계정 준비 대기와 큰 계약 변경은 제외한다. 사람 투입 시간과 크레딧은 미측정이다. 외부 결과까지 일치하면 별도 개발 차수를 추가하지 않고 종료한다.
+
+### 외부 검증을 재개할 때 사용할 프롬프트
+
+> JJS Payment API의 남은 토스 테스트 시연만 진행해 주세요. README와 docs/handoff.md의 5차 결과를 읽고 Git 변경을 보존하세요. 테스트 키 쌍은 서버 환경변수의 준비 여부만 확인하세요. 전용 DB와 payment_toss_test 스키마를 확인한 후 테스트 주문 10,000원 일반 카드 일시불로 인증 취소·실패 복귀와 성공 복귀를 확인하세요. 카드 인증과 개발자센터 로그인은 사용자에게 넘기세요. 승인·조회, 새로고침과 재진입, 전액 취소와 중복 방지, 취소 사유 UUID 보존, 개발자센터와 DB 금액·잔액·상태 대조, 프로필 격리를 확인하세요. 증거가 부족하면 보류하고 재전송하지 마세요. 키·콜백 원문·인증 헤더 기록, 실결제, 공개 배포, V1~V4 변경은 금지합니다. 차이가 있다면 재현 테스트부터 작성하고 전체 검증과 문서 갱신 후 종료 가능 여부를 보고하세요.
+
+---
+
+# 이전 개발 기록
+
+아래 내용은 각 차수 당시의 관찰과 추정이다. 현행 정책과 잔여 작업은 위 5차 기록을 기준으로 한다.
+
+## 2026-12-19 · 4차 개발 — 동시 재조회와 PG 호출 전 장애 복구
 
 [실행과 재현](../README.md) · [기획서](../jjs-payment-api-plan.md) · [리뷰](../jjs-payment-api-review.md) · [AI 개발 참고 자료](../ai-development-community-insights.md)
 
@@ -135,7 +220,7 @@ Windows x64, JDK 17.0.12 도구 체인, Gradle 9.5.1, Spring Boot 4.2.1, Postgre
 
 세션 2의 실제 사람 투입 시간, 토큰·크레딧은 미측정이다. 위 빌드 시간은 자동 실행 기록이다.
 
-## 다음 세션 인수인계 프롬프트
+## 4차 종료 시 작성한 프롬프트 (실행 완료)
 
 > JJS Payment API 5차 검증을 진행해 주세요. 루트 기획서와 리뷰, README, docs/handoff.md의 4차 개발 인수인계 지침을 먼저 읽고 git status와 git log를 확인하세요. 기존 변경과 V1~V4를 보존하고 재현 순서대로 Java 44건과 JavaScript 6건을 검증하세요.
 >

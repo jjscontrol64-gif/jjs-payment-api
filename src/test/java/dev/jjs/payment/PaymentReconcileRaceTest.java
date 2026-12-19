@@ -17,6 +17,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 
 import static dev.jjs.payment.Payment.Status.*;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class PaymentReconcileRaceTest {
@@ -130,6 +131,71 @@ class PaymentReconcileRaceTest {
         } finally {
             pool.shutdownNow();
         }
+    }
+
+    @Test
+    void verifiedLookupSurvivesTwoVersionChangesAndALatePendingReply() throws Exception {
+        var lost = lost(Payment.Operation.CONFIRM);
+        var verified = new HeldLookup(db);
+        var stale = new HeldLookup(db);
+        var pool = Executors.newFixedThreadPool(3);
+        try (var lock = postgres.getPostgresDatabase().getConnection()) {
+            var finalResult = pool.submit(() -> with(verified).reconcile(lost.id(), UUID.randomUUID()));
+            assertThat(verified.captured.await(5, TimeUnit.SECONDS)).isTrue();
+            // Simulate lagging snapshots for the next three lookups.
+            db.sql("UPDATE mock_pg.approvals SET status = 'IN_PROGRESS' WHERE operation_id = ?")
+                    .param(lost.operationId()).update();
+            var late = pool.submit(() -> with(stale).reconcile(lost.id(), UUID.randomUUID()));
+            assertThat(stale.captured.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(service.reconcile(lost.id(), UUID.randomUUID()).status()).isEqualTo(UNKNOWN);
+
+            // Freeze the second pending transaction between its row update and event insert.
+            lock.setAutoCommit(false);
+            lock.createStatement().execute("LOCK TABLE payment_mock.payment_events IN SHARE MODE");
+            var pending = pool.submit(() -> service.reconcile(lost.id(), UUID.randomUUID()));
+            awaitBlockedWrites(1);
+            db.sql("UPDATE mock_pg.approvals SET status = 'DONE' WHERE operation_id = ?")
+                    .param(lost.operationId()).update();
+            verified.release.countDown();
+            awaitBlockedWrites(2);
+            lock.commit();
+            assertThat(pending.get(5, TimeUnit.SECONDS).status()).isEqualTo(UNKNOWN);
+            assertThat(finalResult.get(5, TimeUnit.SECONDS).status()).isEqualTo(PAID);
+            stale.release.countDown();
+            assertThat(late.get(5, TimeUnit.SECONDS).status()).isEqualTo(PAID);
+            assertSingleFinal(lost, PAID, 4);
+            assertThat(store.detail(lost.id()).events()).extracting(Payment.Event::resultCode)
+                    .containsExactly("CREATED", "CLAIMED", "RESPONSE_LOST", "PG_PENDING", "PG_PENDING", "APPROVED");
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    private void awaitBlockedWrites(int count) {
+        await().atMost(5, TimeUnit.SECONDS).until(() -> db.sql("""
+                SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()
+                AND wait_event_type = 'Lock' AND cardinality(pg_blocking_pids(pid)) > 0
+                """).query(Integer.class).single() == count);
+    }
+
+    @Test
+    void originalApprovalIsStillConclusiveAfterAnEarlyNotFound() {
+        var order = service.create(UUID.randomUUID());
+        var delayed = new MockPaymentGateway(db, false, false) {
+            @Override
+            public Result confirm(Approval approval) {
+                assertThat(service.reconcile(order.id(), UUID.randomUUID()).status()).isEqualTo(UNKNOWN);
+                return super.confirm(approval);
+            }
+        };
+        var caller = new PaymentService(store, delayed, Clock.offset(Clock.systemUTC(), Duration.ofMinutes(-2)),
+                Duration.ofSeconds(90));
+        var reply = caller.confirm(order.orderId(), UUID.randomUUID().toString(), 10000, UUID.randomUUID());
+        assertThat(reply.status()).isEqualTo(PAID);
+        assertThat(store.detail(order.id()).events()).extracting(Payment.Event::resultCode)
+                .containsExactly("CREATED", "CLAIMED", "NOT_FOUND", "APPROVED");
+        assertThat(db.sql("SELECT operation FROM mock_pg.requests WHERE operation_id = ? ORDER BY id")
+                .param(reply.operationId()).query(String.class).list()).containsExactly("LOOKUP", "CONFIRM");
     }
 
     @Test

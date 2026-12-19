@@ -61,3 +61,20 @@ test('reject installments, missing selection evidence and non-card methods', asy
     assert.deepEqual(calls, [{currency:'KRW', value:10000}, {orderName:'테스트 주문'}, 'destroy']);
   }
 });
+
+test('a CARD route with an easy payment provider cannot start card authentication', async () => {
+  for (const choice of [
+    {...selected, paymentMethod:{method:'CARD', card:{easyPay:'TOSSPAY'}}},
+    {...selected, paymentInfo:{card:{cardInstallmentPlan:0, easyPay:'TOSSPAY'}}}
+  ]) {
+    const {pending, calls} = setup([['paymentRequest', choice]]);
+    await assert.rejects(pending, /일시불/);
+    assert.equal(calls.some(call => call.orderId), false);
+  }
+});
+
+test('provider setup errors cannot leak raw details to checkout', async () => {
+  const {pending} = setup([]);
+  currentWidgets.renderPaymentWindow = () => { throw new Error('private provider detail'); };
+  await assert.rejects(pending, error => !error.message.includes('private provider detail'));
+});

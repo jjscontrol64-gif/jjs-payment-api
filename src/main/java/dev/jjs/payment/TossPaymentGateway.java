@@ -120,7 +120,8 @@ final class TossPaymentGateway implements PaymentGateway {
         long amount = number(data, "totalAmount");
         long balance = number(data, "balanceAmount");
         var cancels = data.path("cancels");
-        if ("DONE".equals(status) && (balance != amount || (!cancels.isMissingNode() && !cancels.isNull()
+        if ("DONE".equals(status) && (!"카드".equals(text(data, "method")) || balance != amount
+                || (!cancels.isMissingNode() && !cancels.isNull()
                 && (!cancels.isArray() || !cancels.isEmpty())) || number(data.path("card"), "installmentPlanMonths") != 0)) {
             throw new Uncertain(Issue.PG_INVALID_RESPONSE);
         }

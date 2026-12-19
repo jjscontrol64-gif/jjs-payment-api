@@ -128,6 +128,58 @@ class PaymentRecoveryTest {
     }
 
     @Test
+    void connectionLossDuringEventInsertRollsBackAndLookupRecovers() throws Exception {
+        var order = create();
+        confirm(order, 202);
+        var worker = Executors.newSingleThreadExecutor();
+        try (var lock = postgres.getPostgresDatabase().getConnection()) {
+            lock.setAutoCommit(false);
+            lock.createStatement().execute("LOCK TABLE payment_mock.payment_events IN SHARE MODE");
+            var failed = worker.submit(() -> app.post(order.reconcile(), 503));
+            var blocked = """
+                    SELECT pid FROM pg_stat_activity WHERE datname = current_database()
+                    AND wait_event_type = 'Lock' AND query LIKE '%INSERT INTO payment_events%'
+                    """;
+            await().atMost(5, TimeUnit.SECONDS).until(() -> db.sql(blocked).query(Integer.class).optional().isPresent());
+            assertThat(db.sql("SELECT pg_terminate_backend(pid) FROM (" + blocked + ") waiting")
+                    .query(Boolean.class).single()).isTrue();
+            assertThat(failed.get(5, TimeUnit.SECONDS).get("code").asString()).isEqualTo("STORAGE_UNAVAILABLE");
+            lock.commit();
+        } finally {
+            worker.shutdownNow();
+        }
+        var detail = app.get(order.path());
+        assertThat(detail.get("status").asString()).isEqualTo("UNKNOWN");
+        assertThat(detail.get("events").size()).isEqualTo(3);
+        confirm(order, 202);
+        assertThat(app.post(order.reconcile(), 200).get("status").asString()).isEqualTo("PAID");
+        assertThat(app.get(order.path()).get("events").values()).extracting(e -> e.get("resultCode").asString())
+                .containsExactly("CREATED", "CLAIMED", "RESPONSE_LOST", "APPROVED");
+        assertOneApproval();
+        assertThat(calls("LOOKUP")).isEqualTo(2);
+    }
+
+    @Test
+    void inconsistentApprovalBalanceCannotBecomePaid() throws Exception {
+        var order = create();
+        confirm(order, 202);
+        db.sql("UPDATE mock_pg.approvals SET balance_amount = 0").update();
+        assertThat(app.post(order.reconcile(), 202).get("status").asString()).isEqualTo("UNKNOWN");
+        assertOneApproval();
+    }
+
+    @Test
+    void invalidIdentifiersCannotClaimOrdersOrCauseStorageErrors() throws Exception {
+        var order = create();
+        for (var key : new String[]{"123", "\"x\\u0000y\""}) {
+            app.request(API + "/confirm", order.body(10000).replace("\"" + order.key() + "\"", key), 400);
+        }
+        app.request(API + "/confirm", order.body(10000).replace(order.orderId(), "x\\u0000y"), 400);
+        assertThat(app.get(order.path()).get("events").size()).isOne();
+        assertThat(calls("CONFIRM")).isZero();
+    }
+
+    @Test
     void invalidRequestsNeverReachGateway() throws Exception {
         var order = create();
         app.request(API + "/confirm", order.body(100), 400);

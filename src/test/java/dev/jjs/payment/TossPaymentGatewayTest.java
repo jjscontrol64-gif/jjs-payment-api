@@ -36,7 +36,7 @@ class TossPaymentGatewayTest {
     private static String payment(String status, long balance, String cancels) {
         return """
                 {"orderId":"ORDER_12345","paymentKey":"key/+?","currency":"KRW","totalAmount":10000,
-                 "balanceAmount":%d,"status":"%s","cancels":%s,"card":{"installmentPlanMonths":0}}
+                 "balanceAmount":%d,"status":"%s","cancels":%s,"method":"카드","card":{"installmentPlanMonths":0}}
                 """.formatted(balance, status, cancels);
     }
 
@@ -214,6 +214,14 @@ class TossPaymentGatewayTest {
                     .containsExactly("CREATED", "CLAIMED", "RESPONSE_LOST", "APPROVED",
                             "CLAIMED", "RESPONSE_LOST", "CANCEL_PENDING", "CANCELED");
         }
+    }
+
+    @Test
+    void conflictingMethodCannotBeApprovedFromCardDetailsAlone() {
+        response = response.replace("카드", "간편결제");
+        assertThatThrownBy(this::confirm).isInstanceOf(PaymentGateway.Uncertain.class)
+                .hasMessage("PG_INVALID_RESPONSE");
+        assertThat(calls).hasSize(1);
     }
 
     @Test

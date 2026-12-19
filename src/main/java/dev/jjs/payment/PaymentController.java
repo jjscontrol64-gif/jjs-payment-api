@@ -27,8 +27,18 @@ class PaymentController {
         this.service = service;
     }
 
-    record Confirm(@NotBlank @Size(max = 64) String orderId,
-                   @NotBlank @Size(max = 200) String paymentKey, @Positive long amount) {}
+    record Confirm(@NotBlank @Size(max = 64) @Pattern(regexp = "[^\\x00]*") String orderId,
+                   @NotBlank @Size(max = 200) @Pattern(regexp = "[^\\x00]*") String paymentKey,
+                   @Positive long amount) {
+        @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+        static Confirm parse(JsonNode input) {
+            var order = input.path("orderId");
+            var key = input.path("paymentKey");
+            var amount = input.path("amount");
+            return new Confirm(order.isString() ? order.asString() : null, key.isString() ? key.asString() : null,
+                    amount.isIntegralNumber() && amount.canConvertToLong() ? amount.asLong() : 0);
+        }
+    }
 
     record Cancel(@NotBlank @Size(max = 200) @Pattern(regexp = "[^\\x00]*") String cancelReason) {
         // Reject partial-amount fields and scalar coercion before acquiring the cancellation.
