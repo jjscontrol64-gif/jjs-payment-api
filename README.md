@@ -2,11 +2,13 @@
 
 여러 자사 프로젝트가 공유하는 Spring Boot 결제 API를 개발한다. 독립 운영하는 Keycloak에서 로그인하고 각 프로젝트가 가입·프로필·주문을 관리한다. Payment API는 프로젝트별 거래를 격리하고 승인·조회·취소 및 장애 복구 결과를 해당 프로젝트에 전달한다. 외부 사업자 연동은 후속 검토 대상이다.
 
-**현재 운영 투입 불가.** 위 구조는 개발 목표다. Keycloak 연동, 프로젝트·회원별 인가와 결과 전달은 아직 구현되지 않았다. [운영 투입 기준](jjs-payment-api-plan.md#운영-투입-기준)을 검증할 때까지 로컬 테스트 환경에서만 실행한다.
+**현재 운영 투입 불가.** 위 구조는 개발 목표다. Keycloak 연동, 프로젝트·회원별 인가와 결과 전달은 아직 구현되지 않았다. [운영 투입 기준](docs/jjs-payment-api-plan.md#운영-투입-기준)을 검증할 때까지 로컬 테스트 환경에서만 실행한다.
 
 현재 구현은 10,000원 카드 일시불 테스트 주문, 전액 취소와 응답 유실 복구를 지원한다. 기본 `mock`과 토스 결제창형 `toss-test`는 모두 테스트용이다. 브라우저는 모의 인증으로, 토스 요청은 로컬 대역으로 검증했다. 토스 테스트 상점 거래와 개발자센터 대조는 아직 수행하지 않았다.
 
-[기획서](jjs-payment-api-plan.md) · [보안·인증 설계](docs/security-auth-plan.md) · [AI 개발·검증 절차](ai-development-community-insights.md) · [초기 검토 기록](jjs-payment-api-review.md) · [시연 가이드](docs/demo-guide.md) · [검증 결과와 남은 작업](docs/handoff.md)
+[기획서](docs/jjs-payment-api-plan.md) · [보안·인증 설계](../jjs-platform-docs/security/security-auth-plan.md) · [AI 개발·검증 절차](../jjs-platform-docs/development/ai-development-community-insights.md) · [초기 검토 기록](docs/jjs-payment-api-review.md) · [시연 가이드](docs/demo-guide.md) · [검증 결과와 남은 작업](docs/handoff.md)
+
+공통 보안 설계와 개발 절차의 상대 링크는 같은 상위 폴더에 [jjs-platform-docs](../jjs-platform-docs/README.md)를 둔 구성에서 열린다. 이 저장소만 있어도 아래 로컬 빌드와 데모를 실행할 수 있다.
 
 ## Windows에서 실행
 

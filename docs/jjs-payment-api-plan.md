@@ -2,7 +2,7 @@
 
 **v3.0 · 2026-12-25 · 자사 프로젝트 공통 결제 서비스 · 원화 카드 일시불**
 
-[보안·인증 설계](docs/security-auth-plan.md) · [AI 에이전트 개발·검증 절차](ai-development-community-insights.md) · [검증 기록](docs/handoff.md)
+[보안·인증 설계](../../jjs-platform-docs/security/security-auth-plan.md) · [AI 에이전트 개발·검증 절차](../../jjs-platform-docs/development/ai-development-community-insights.md) · [검증 기록](handoff.md)
 
 ## 1. 무엇을 만들 것인가
 
@@ -19,11 +19,11 @@
 | Payment API | 프로젝트 등록, PG 계정 연결, 결제 상태와 이력, 처리권, 결과 전달 | 매 요청에 프로젝트·수행자·거래·작업 권한을 확인한다. 다른 프로젝트의 DB를 직접 읽거나 상품을 지급하지 않는다. |
 | PG | 결제수단 인증과 거래 처리 | 서비스 로그인 및 프로젝트 가입을 대신하지 않는다. |
 
-초기에는 **자사 백엔드만 사전 등록**한다. 향후 외부 연동은 같은 버전 계약과 프로젝트 격리를 활용하되 [외부 개방 조건](docs/security-auth-plan.md#외부-개방-조건)을 별도로 충족해야 한다. 현재 범위에 외부 고객 모집, 실결제, 배포는 포함하지 않는다.
+초기에는 **자사 백엔드만 사전 등록**한다. 향후 외부 연동은 같은 버전 계약과 프로젝트 격리를 활용하되 [외부 개방 조건](../../jjs-platform-docs/security/security-auth-plan.md#외부-개방-조건)을 별도로 충족해야 한다. 현재 범위에 외부 고객 모집, 실결제, 배포는 포함하지 않는다.
 
 ### 운영 투입 기준
 
-검증 환경·대상 버전·실행 결과·미해결 위험을 [인수인계 문서](docs/handoff.md)에 기록한다. 하나라도 미구현·미검증이면 운영 투입을 보류한다.
+검증 환경·대상 버전·실행 결과·미해결 위험을 [인수인계 문서](handoff.md)에 기록한다. 하나라도 미구현·미검증이면 운영 투입을 보류한다.
 
 | 영역 | 통과 조건 |
 |---|---|
@@ -108,7 +108,7 @@ sequenceDiagram
 
 ## 4. 현재 로컬 결제 API
 
-아래 표는 현재 로컬 환경의 동작을 설명한다. 운영에서는 [서버 간 API 계약](docs/security-auth-plan.md#결제-api-계약)을 사용하고 기존 무인증 경로를 노출하지 않는다.
+아래 표는 현재 로컬 환경의 동작을 설명한다. 운영에서는 [서버 간 API 계약](../../jjs-platform-docs/security/security-auth-plan.md#결제-api-계약)을 사용하고 기존 무인증 경로를 노출하지 않는다.
 
 | 메서드와 경로 | 입력 및 동작 | 정상 응답 |
 |---|---|---|
@@ -157,7 +157,7 @@ sequenceDiagram
 
 ## 6. 결제 기능 회귀 검증
 
-아래 8개는 기존 결제 동작을 보존하는 기준이다. 새 버전의 [격리·장애 검증](docs/security-auth-plan.md#출시-검증)과 [위험별 개발 절차](ai-development-community-insights.md#위험별-개발-절차)를 함께 적용한다.
+아래 8개는 기존 결제 동작을 보존하는 기준이다. 새 버전의 [격리·장애 검증](../../jjs-platform-docs/security/security-auth-plan.md#출시-검증)과 [위험별 개발 절차](../../jjs-platform-docs/development/ai-development-community-insights.md#위험별-개발-절차)를 함께 적용한다.
 
 | 단계 | 결과물 | 통과 조건 |
 |---|---|---|
@@ -188,4 +188,3 @@ sequenceDiagram
 - [테스트 환경과 라이브 환경의 차이](https://docs.tosspayments.com/guides/v2/get-started/environment)
 - [보안 및 금액 검증](https://docs.tosspayments.com/reference/using-api/security-trust)
 - [OWASP 접근 권한 검증 지침](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html)
-

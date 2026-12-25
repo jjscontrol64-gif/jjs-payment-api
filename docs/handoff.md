@@ -1,16 +1,18 @@
+> 2026-12-25 저장소 이전. 현재 결제 저장소는 C:\Works\backend\jjs-platform\jjs-payment-api다. 공통 문서의 이전 전 기준 커밋은 ab94922다. [플랫폼 구성 결정](../../jjs-platform-docs/decisions/0001-polyrepo.md)
+
 # 2026-12-25 · 공통 결제 서비스 인수인계
 
-**운영 투입 보류.** [기획서 v3.0](../jjs-payment-api-plan.md)과 [보안·인증 설계 v2.0](security-auth-plan.md)에 따라 자사 프로젝트부터 연동한다. 공통 로그인은 독립 운영하는 Keycloak이 맡고, 가입과 주문은 프로젝트별로 분리한다. 외부 연동은 별도 개방 검토 대상이다. 이번 변경은 문서에 한정한다.
+**운영 투입 보류.** [기획서 v3.0](jjs-payment-api-plan.md)과 [보안·인증 설계 v2.0](../../jjs-platform-docs/security/security-auth-plan.md)에 따라 자사 프로젝트부터 연동한다. 공통 로그인은 독립 운영하는 Keycloak이 맡고, 가입과 주문은 프로젝트별로 분리한다. 외부 연동은 별도 개방 검토 대상이다. 이번 변경은 문서에 한정한다.
 
-1. [위험별 개발 절차](../ai-development-community-insights.md#위험별-개발-절차)에 따라 GAME과 SHOP 샘플의 회원·주문·접근 권한·부작용 표를 먼저 검토한다. API 및 이벤트 계약, 활성 회원과 주문 예약 확인 방법을 정한다.
+1. [위험별 개발 절차](../../jjs-platform-docs/development/ai-development-community-insights.md#위험별-개발-절차)에 따라 GAME과 SHOP 샘플의 회원·주문·접근 권한·부작용 표를 먼저 검토한다. API 및 이벤트 계약, 활성 회원과 주문 예약 확인 방법을 정한다.
 2. 비운영 Keycloak 버전을 고정하고 공통 realm에 프로젝트별 웹·서비스 클라이언트를 구분한다. 고객 위임과 기계 토큰의 구분, 프로젝트 매핑, 취소 재인증, 계정 정지 전파를 검증한다. 실제 토큰은 기록하지 않는다.
-3. 프로젝트별 결제 격리와 결과 전달을 구현한 뒤 [출시 검증](security-auth-plan.md#출시-검증)과 [운영 투입 기준](../jjs-payment-api-plan.md#운영-투입-기준)을 함께 확인한다. Keycloak 장애·키 교체·DB 복원과 토스 테스트 상점 대조를 포함한다.
+3. 프로젝트별 결제 격리와 결과 전달을 구현한 뒤 [출시 검증](../../jjs-platform-docs/security/security-auth-plan.md#출시-검증)과 [운영 투입 기준](jjs-payment-api-plan.md#운영-투입-기준)을 함께 확인한다. Keycloak 장애·키 교체·DB 복원과 토스 테스트 상점 대조를 포함한다.
 
 아래는 각 날짜의 검증 기록이다. 이전 차수의 종료 조건과 견적은 공통 서비스에 적용하지 않는다.
 
 ## 2026-12-24 · 운영 서비스 개발 인수인계
 
-**운영 투입 보류.** [운영 투입 기준](../jjs-payment-api-plan.md#운영-투입-기준)에 따라 판단한다. 이번 변경은 목표와 검증 기준에 한정된다. 아래 날짜별 기록의 종료 조건과 견적은 당시 검증 범위에만 적용한다.
+**운영 투입 보류.** [운영 투입 기준](jjs-payment-api-plan.md#운영-투입-기준)에 따라 판단한다. 이번 변경은 목표와 검증 기준에 한정된다. 아래 날짜별 기록의 종료 조건과 견적은 당시 검증 범위에만 적용한다.
 
 1. **다음 개발** — 요청자의 신원을 확인하는 방법과 신뢰할 주문 출처를 정한다. 결제 생성 시 소유자를 서버에서 연결하고 조회·승인·취소·재조회마다 권한을 검사한다. 기존 소유자 없는 테스트 주문은 운영 데이터와 격리한다.
 2. **검증** — 서로 다른 두 사용자와 미인증 요청으로 각 경로를 검증한다. 승인 요청이 사용하는 주문번호와 나머지 경로의 내부 ID를 모두 다룬다. 권한을 거부한 경우 응답에 거래 정보가 없고 모의 PG 호출 수, 결제 상태, 거래 이력이 그대로여야 한다.
@@ -27,7 +29,7 @@
 
 ## 2026-12-19 · 5차 개발 및 최종 검증
 
-[실행 방법](../README.md) · [시연 가이드](demo-guide.md) · [기획서](../jjs-payment-api-plan.md) · [검토안](../jjs-payment-api-review.md)
+[실행 방법](../README.md) · [시연 가이드](demo-guide.md) · [기획서](jjs-payment-api-plan.md) · [검토안](jjs-payment-api-review.md)
 
 **로컬 필수 시나리오 8개 통과. 실제 토스 테스트 거래는 미수행.** 당시 검토안의 시연 A·B를 완료했고 C가 남았다. 실결제·공개 배포는 이 검증 범위에서 제외했다.
 
@@ -112,11 +114,11 @@
 
 ## 2026-12-19 · 4차 개발 — 동시 재조회와 PG 호출 전 장애 복구
 
-[실행과 재현](../README.md) · [기획서](../jjs-payment-api-plan.md) · [리뷰](../jjs-payment-api-review.md) · [AI 개발 참고 자료](../ai-development-community-insights.md)
+[실행과 재현](../README.md) · [기획서](jjs-payment-api-plan.md) · [리뷰](jjs-payment-api-review.md) · [AI 개발 참고 자료](../../jjs-platform-docs/development/ai-development-community-insights.md)
 
 ## 4차 개발 인수인계 지침
 
-작업 경로는 `C:\Works\website\jjs-payment-api`, 원격은 [비공개 저장소](https://github.com/jjscontrol64-gif/jjs-payment-api)의 main이다. 4차 작업 시작 시 로컬과 원격은 `6583039`에서 일치했고 미커밋 변경은 없었다. PostgreSQL과 모의 PG를 사용하는 단일 Spring Boot 구조, 수동 재조회, 작업별 UUID, Flyway V1~V4를 유지했다.
+당시 작업 경로는 `C:\Works\website\jjs-payment-api`, 원격은 [비공개 저장소](https://github.com/jjscontrol64-gif/jjs-payment-api)의 main이다. 4차 작업 시작 시 로컬과 원격은 `6583039`에서 일치했고 미커밋 변경은 없었다. PostgreSQL과 모의 PG를 사용하는 단일 Spring Boot 구조, 수동 재조회, 작업별 UUID, Flyway V1~V4를 유지했다.
 
 **토스 외부 검증은 미수행이다.** TOSS_CLIENT_KEY와 TOSS_SECRET_KEY가 프로세스·사용자·시스템 환경에 없었다. 값은 출력하지 않았다. 실제 카드 인증·토스 테스트 거래·개발자센터 대조는 남았다. 실결제와 공개 배포는 하지 않았다.
 
