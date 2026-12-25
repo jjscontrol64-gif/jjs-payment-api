@@ -1,8 +1,12 @@
 # JJS Payment API
 
-로컬 1인 실습용 Spring Boot 애플리케이션. 10,000원 카드 일시불 주문을 생성하고 승인·조회·전액 취소와 응답 유실 복구를 실습한다. 기본 `mock`과 토스 결제창형 `toss-test`를 지원한다. **실제 토스 테스트 거래와 개발자센터 대조는 키 미설정으로 미수행**이다. 브라우저는 모의 인증으로, 토스 요청은 로컬 대역으로 검증했다.
+여러 자사 프로젝트가 공유하는 Spring Boot 결제 API를 개발한다. 독립 운영하는 Keycloak에서 로그인하고 각 프로젝트가 가입·프로필·주문을 관리한다. Payment API는 프로젝트별 거래를 격리하고 승인·조회·취소 및 장애 복구 결과를 해당 프로젝트에 전달한다. 외부 사업자 연동은 후속 검토 대상이다.
 
-[기획서](jjs-payment-api-plan.md) · [검토안](jjs-payment-api-review.md) · [시연 가이드](docs/demo-guide.md) · [검증 결과와 남은 작업](docs/handoff.md)
+**현재 운영 투입 불가.** 위 구조는 개발 목표다. Keycloak 연동, 프로젝트·회원별 인가와 결과 전달은 아직 구현되지 않았다. [운영 투입 기준](jjs-payment-api-plan.md#운영-투입-기준)을 검증할 때까지 로컬 테스트 환경에서만 실행한다.
+
+현재 구현은 10,000원 카드 일시불 테스트 주문, 전액 취소와 응답 유실 복구를 지원한다. 기본 `mock`과 토스 결제창형 `toss-test`는 모두 테스트용이다. 브라우저는 모의 인증으로, 토스 요청은 로컬 대역으로 검증했다. 토스 테스트 상점 거래와 개발자센터 대조는 아직 수행하지 않았다.
+
+[기획서](jjs-payment-api-plan.md) · [보안·인증 설계](docs/security-auth-plan.md) · [AI 개발·검증 절차](ai-development-community-insights.md) · [초기 검토 기록](jjs-payment-api-review.md) · [시연 가이드](docs/demo-guide.md) · [검증 결과와 남은 작업](docs/handoff.md)
 
 ## Windows에서 실행
 
@@ -14,9 +18,9 @@ node --test src/test/js/toss.test.mjs src/test/js/recovery.test.mjs
 .\gradlew.bat demo
 ```
 
-테스트와 데모는 Zonky가 로컬에 실행하는 임시 PostgreSQL을 사용한다. Docker, 시스템 서비스, 외부 결제 키가 필요 없다. 최초 실행 시 Maven Central에서 플랫폼용 DB 바이너리를 받는다. 임시 DB는 루프백 전용이며 로컬 연결을 신뢰하므로 개인 실습 PC에서 가상 데이터만 사용한다. 앱은 기본적으로 127.0.0.1의 8080 포트를 사용한다. **데모 종료는 첫 터미널에서 Enter**를 누른다. 강제 종료 시 DB 프로세스가 남을 수 있다. 데모를 다시 실행하면 새 DB가 생긴다.
+테스트와 데모는 Zonky가 로컬에 실행하는 임시 PostgreSQL을 사용한다. Docker, 시스템 서비스, 외부 결제 키가 필요 없다. 최초 실행 시 Maven Central에서 플랫폼용 DB 바이너리를 받는다. 임시 DB는 루프백 전용이며 로컬 연결을 신뢰하므로 격리된 개발 PC에서 가상 데이터만 사용한다. 앱은 기본적으로 127.0.0.1의 8080 포트를 사용한다. **데모 종료는 첫 터미널에서 Enter**를 누른다. 강제 종료 시 DB 프로세스가 남을 수 있다. 데모를 다시 실행하면 새 DB가 생긴다.
 
-### 브라우저로 실습
+### 브라우저에서 결제 흐름 검증
 
 아래는 응답 유실 데모다. **정상 승인과 취소**는 별도 DB 설치 없이 `.\gradlew.bat demo --args=normal`로 시연한다. 두 모드는 한 번에 하나씩 실행한다. 정상 모드에서는 인증 성공 직후 이력 3건, 전액 취소 직후 5건이다. [시연 순서와 보류 거래 조사 방법](docs/demo-guide.md)을 참고한다.
 
