@@ -34,9 +34,9 @@ final class TestServer implements AutoCloseable {
         this(postgres, log, loseResponse, loseCancel, "mock");
     }
 
-    TestServer(EmbeddedPostgres postgres, Path log, boolean loseResponse, boolean loseCancel, String profile)
+    TestServer(EmbeddedPostgres postgres, Path log, boolean loseResponse, boolean loseCancel, String profile, String... options)
             throws Exception {
-        this(postgres, log, loseResponse, loseCancel, profile, List.of("-jar", System.getProperty("payment.jar")));
+        this(postgres, log, loseResponse, loseCancel, profile, List.of("-jar", System.getProperty("payment.jar")), options);
     }
 
     static TestServer pauseAfterClaim(EmbeddedPostgres postgres, Path log) throws Exception {
@@ -47,7 +47,7 @@ final class TestServer implements AutoCloseable {
     }
 
     private TestServer(EmbeddedPostgres postgres, Path log, boolean loseResponse, boolean loseCancel,
-                       String profile, List<String> launcher) throws Exception {
+                       String profile, List<String> launcher, String... options) throws Exception {
         var builder = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString());
         builder.command().addAll(launcher);
         builder.command().addAll(List.of("--spring.profiles.active=" + profile,
@@ -55,6 +55,7 @@ final class TestServer implements AutoCloseable {
                 "--spring.datasource.url=" + Demo.url(postgres), "--spring.datasource.username=postgres",
                 "--spring.datasource.password=", "--payments.mock.lose-confirm-response=" + loseResponse,
                 "--payments.mock.lose-cancel-response=" + loseCancel));
+        builder.command().addAll(List.of(options));
         builder.redirectErrorStream(true).redirectOutput(log.toFile());
         builder.environment().put("TOSS_CLIENT_KEY", "test_gck_" + java.util.UUID.randomUUID());
         builder.environment().put("TOSS_SECRET_KEY", "test_gsk_" + java.util.UUID.randomUUID());

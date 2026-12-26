@@ -192,6 +192,8 @@ $env:TOSS_SECRET_KEY = [Net.NetworkCredential]::new('', (Read-Host 'Test secret 
 
 ## 현재 API
 
+[Swagger UI 실행과 검증 기록](docs/mock-swagger.md) · 로컬 `mock`에서 `payments.docs.enabled=true`로 켰을 때만 아래 6개 작업을 제공한다. 기존 결제 화면은 설정과 관계없이 사용할 수 있다.
+
 결제 API 5개 외에 화면 초기화용 `GET /api/checkout`이 프로필, 공개 클라이언트 키(mock은 null), 취소 사유 제한을 반환한다.
 
 | 메서드 | 경로 | 동작 |
