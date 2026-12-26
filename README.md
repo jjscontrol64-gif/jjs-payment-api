@@ -139,7 +139,7 @@ createdb -h 127.0.0.1 -U postgres --owner=jjs_toss_test jjs_payment_toss_test
 
 #### mock 실행
 
-결제 저장소 루트에서 PowerShell을 연다. 아래 명령은 현재 셸에만 환경변수를 설정한다. 비밀번호와 키는 저장소·명령행 인수·로그에 남기지 않고 입력 프롬프트에서 입력한다. 작업이 끝나면 해당 셸을 닫는다.
+결제 저장소 루트에서 PowerShell을 연다. 아래 명령은 현재 셸에만 환경변수를 설정한다. 비밀번호와 키는 저장소·명령행 인수·로그에 남기지 않고 입력 프롬프트에서 입력한다. 작업이 끝나면 해당 셸을 닫는다. 셸을 열 때마다 입력하지 않으려면 [저장소 밖 설정 파일](#저장소-밖-설정-파일)을 사용한다.
 
 ```powershell
 $env:JJS_MOCK_DB_URL = 'jdbc:postgresql://127.0.0.1:5432/jjs_payment_mock'
@@ -162,10 +162,46 @@ $env:JJS_MOCK_DB_PASSWORD = [Net.NetworkCredential]::new('', (Read-Host 'Mock DB
 
 같은 DB에서 재시작한 뒤 보관한 내부 ID로 상세 조회한다. 테스트 전용 의존성과 데모는 배포용 JAR에서 제외된다.
 
+#### 저장소 밖 설정 파일
+
+`$env:`로 넣은 값은 셸을 닫으면 사라진다. 개인 개발 PC에서는 같은 이름의 값을 프로필별 파일에 두고 실행할 때 지정할 수 있다. 파일은 평문이므로 저장소 밖에 만들고 본인 계정만 읽도록 제한한다. 라이브 키와 운영 비밀번호는 넣지 않는다.
+
+```powershell
+New-Item -ItemType Directory -Force C:\Works\config\jjs-payment-api
+icacls C:\Works\config\jjs-payment-api /inheritance:r /grant:r "${env:USERNAME}:(OI)(CI)F"
+notepad C:\Works\config\jjs-payment-api\mock.properties
+notepad C:\Works\config\jjs-payment-api\toss-test.properties
+```
+
+```properties
+# mock.properties
+JJS_MOCK_DB_PASSWORD=<mock DB 비밀번호>
+```
+
+```properties
+# toss-test.properties
+JJS_TOSS_TEST_DB_PASSWORD=<toss-test DB 비밀번호>
+JJS_TOSS_TEST_CLIENT_KEY=<test_gck_로 시작하는 키>
+JJS_TOSS_TEST_SECRET_KEY=<test_gsk_로 시작하는 키>
+```
+
+새 셸에서 프로필에 맞는 파일을 지정한다. 두 서버를 동시에 실행하지 않는다.
+
+```powershell
+.\gradlew.bat bootRun --args="--spring.profiles.active=mock --spring.config.additional-location=file:C:/Works/config/jjs-payment-api/mock.properties"
+.\gradlew.bat bootRun --args="--spring.profiles.active=toss-test --spring.config.additional-location=file:C:/Works/config/jjs-payment-api/toss-test.properties"
+```
+
+- 같은 이름의 환경변수가 파일보다 우선한다. 이전 값이 남은 셸에서는 인증에 실패할 수 있다.
+- 값에 `\`가 있으면 `\\`로 적는다. 파일은 BOM 없는 UTF-8로 저장한다. BOM이 있으면 첫 줄의 이름을 인식하지 못한다.
+- 지정한 파일이 없거나 다른 프로필의 파일이면 앱이 중단된다.
+
+2026-12-27 실행 JAR과 임시 PostgreSQL의 비밀번호 인증으로 두 프로필의 기동과 주문 생성, 위 거부 조건을 Linux에서 확인했다. 토스 키는 가상 값을 사용했다. 위 Windows 명령은 이 검증에서 실행하지 않았다.
+
 ## 토스 테스트 환경
 
-1. [결제창형 가이드](https://docs.tosspayments.com/guides/v2/payment-widget/integration-window)와 [SDK 초기화 문서](https://docs.tosspayments.com/sdk/v2/js/environment)를 기준으로 같은 상점의 **주문서형·결제창형 테스트 키**를 준비한다. `JJS_TOSS_TEST_CLIENT_KEY`는 `test_gck_`, `JJS_TOSS_TEST_SECRET_KEY`는 `test_gsk_`로 시작해야 한다. 서버 프로세스 환경변수로만 주입한다. 키를 저장소·실행 인자·채팅·로그에 붙여 넣지 않는다. 누락, 라이브 키, 다른 제품 키는 시작 시 거부한다. 실제로 한 쌍인지 여부는 외부 검증이 필요하다.
-2. 전용 PostgreSQL과 DB 접속 환경변수를 준비한다. 기본 DB URL은 `jdbc:postgresql://127.0.0.1:5432/jjs_payment_toss_test`다. 데모를 종료하고 아래 명령으로 기동한다.
+1. [결제창형 가이드](https://docs.tosspayments.com/guides/v2/payment-widget/integration-window)와 [SDK 초기화 문서](https://docs.tosspayments.com/sdk/v2/js/environment)를 기준으로 같은 상점의 **주문서형·결제창형 테스트 키**를 준비한다. `JJS_TOSS_TEST_CLIENT_KEY`는 `test_gck_`, `JJS_TOSS_TEST_SECRET_KEY`는 `test_gsk_`로 시작해야 한다. 서버 프로세스 환경변수 또는 접근 권한을 제한한 [저장소 밖 설정 파일](#저장소-밖-설정-파일)로 주입한다. 키를 저장소·실행 인자·채팅·로그에 붙여 넣지 않는다. 누락, 라이브 키, 다른 제품 키는 시작 시 거부한다. 실제로 한 쌍인지 여부는 외부 검증이 필요하다.
+2. 전용 PostgreSQL과 DB 접속 정보를 준비한다. 기본 DB URL은 `jdbc:postgresql://127.0.0.1:5432/jjs_payment_toss_test`다. 데모를 종료하고 아래 명령으로 기동한다. 설정 파일을 준비했다면 환경변수 대신 [파일을 지정하는 명령](#저장소-밖-설정-파일)을 사용한다.
 
 ```powershell
 # mock 서버가 실행 중이면 먼저 종료한다.
