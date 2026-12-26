@@ -116,50 +116,68 @@ Invoke-RestMethod @cancel
 
 ### 기존 DB로 앱 실행
 
-앱 재시작 후에도 데이터를 유지하려면 전용 로컬 PostgreSQL DB를 준비하고 스키마 생성 권한을 부여한다. 접속 정보는 서버 프로세스 환경변수 `JJS_DB_URL`, `JJS_DB_USER`, `JJS_DB_PASSWORD`로 전달한다. 기본 URL은 `jdbc:postgresql://127.0.0.1:5432/jjs_payment_mock`이다. 테스트용 DB와 가상 식별자만 사용하고 인증 정보는 저장소에 넣지 않는다.
+두 프로필은 같은 PostgreSQL 서버에서 각자 전용 DB와 로그인 계정을 사용한다. 기존 `JJS_DB_URL`, `JJS_DB_USER`, `JJS_DB_PASSWORD`, `TOSS_CLIENT_KEY`, `TOSS_SECRET_KEY`는 더 이상 읽지 않는다. 아래 전용 변수로 전환한 뒤 앱을 다시 시작한다. 두 세트가 같은 셸에 남아 있어도 선택한 프로필의 설정만 사용한다.
+
+| 프로필 | URL 환경변수와 기본 DB | 계정 환경변수와 기본값 | 필수 비밀번호 |
+|---|---|---|---|
+| mock | `JJS_MOCK_DB_URL` → `jjs_payment_mock` | `JJS_MOCK_DB_USER` → `jjs_mock` | `JJS_MOCK_DB_PASSWORD` |
+| toss-test | `JJS_TOSS_TEST_DB_URL` → `jjs_payment_toss_test` | `JJS_TOSS_TEST_DB_USER` → `jjs_toss_test` | `JJS_TOSS_TEST_DB_PASSWORD` |
+
+기본 주소는 `127.0.0.1:5432`다. 기본값을 쓰면 URL과 계정 변수는 생략할 수 있다. 이 로컬 앱은 `127.0.0.1` 또는 `localhost`의 단일 PostgreSQL JDBC 주소만 허용한다. 포트 변경은 가능하다. DB 이름과 계정은 표와 일치해야 하며 URL에 옵션이나 비밀번호를 붙이지 않는다. `SPRING_DATASOURCE_*`, `SPRING_FLYWAY_*` 등 공통 설정으로 덮어쓰지 않는다.
+
+[기동 검사](src/main/java/dev/jjs/payment/PaymentDatabaseConfiguration.java)는 Spring 및 Hikari 설정을 검사한 뒤 Flyway와 앱이 같은 연결 풀을 쓰는지 확인한다. 마이그레이션 전에 PostgreSQL의 `current_database()`, `session_user`, `current_user`를 대조한다. 비밀번호가 비어 있거나 DB·계정이 다르면 앱이 중단된다. 별도 Flyway 접속 정보와 Flyway 비활성화도 허용하지 않는다. 기존에 다른 DB에 생성된 스키마나 주문은 자동으로 이동하거나 삭제하지 않는다.
 
 직접 설치한 PostgreSQL 17을 사용한다면 로컬 서비스를 시작하고, 5432 포트의 테스트 인스턴스에 한해 아래 예시로 새 [계정](https://www.postgresql.org/docs/17/app-createuser.html)과 [DB](https://www.postgresql.org/docs/17/app-createdb.html)를 준비한다. PostgreSQL bin 디렉터리가 PATH에 있어야 한다. 이미 있는 DB를 다시 초기화하지 않는다. 아래 CLI 예시는 이번 검증에서 실행하지 않았다.
 
 ```powershell
 createuser -h 127.0.0.1 -U postgres --pwprompt jjs_mock
 createdb -h 127.0.0.1 -U postgres --owner=jjs_mock jjs_payment_mock
-# 토스 테스트 전용 인스턴스 또는 별도 DB가 필요한 경우
+# toss-test를 사용할 경우 전용 DB와 계정도 준비한다.
 createuser -h 127.0.0.1 -U postgres --pwprompt jjs_toss_test
 createdb -h 127.0.0.1 -U postgres --owner=jjs_toss_test jjs_payment_toss_test
 ```
 
-실행할 프로필에 맞춰 DB 소유자를 `JJS_DB_USER`에 지정한다. 기본 DB를 쓰면 `JJS_DB_URL`은 생략한다. 비밀번호와 토스 키는 IDE의 비공유 실행 환경이나 아래 PowerShell 세션에서 마스킹 입력으로 설정한다. 환경변수 자체는 프로세스가 읽을 수 있으므로 개인 PC에서만 사용하고 종료 후 해당 세션을 닫는다. DB URL에는 비밀번호를 넣지 않는다.
+#### mock 실행
+
+결제 저장소 루트에서 PowerShell을 연다. 아래 명령은 현재 셸에만 환경변수를 설정한다. 비밀번호와 키는 저장소·명령행 인수·로그에 남기지 않고 입력 프롬프트에서 입력한다. 작업이 끝나면 해당 셸을 닫는다.
 
 ```powershell
-$env:JJS_DB_USER = 'jjs_mock'  # toss-test에서는 jjs_toss_test
-$env:JJS_DB_PASSWORD = [Net.NetworkCredential]::new('', (Read-Host 'DB password' -AsSecureString)).Password
+$env:JJS_MOCK_DB_URL = 'jdbc:postgresql://127.0.0.1:5432/jjs_payment_mock'
+$env:JJS_MOCK_DB_USER = 'jjs_mock'
+$env:JJS_MOCK_DB_PASSWORD = [Net.NetworkCredential]::new('', (Read-Host 'Mock DB password' -AsSecureString)).Password
+.\gradlew.bat bootRun --args="--spring.profiles.active=mock --payments.docs.enabled=true"
 ```
+
+[결제 화면](http://127.0.0.1:8080/)과 [Swagger UI](http://127.0.0.1:8080/swagger-ui/index.html)에서 같은 모의 주문을 조회할 수 있다. Swagger UI는 위 명령에서 명시적으로 켰다. DB 설정 없이 실행하려면 기존 `.\gradlew.bat demo --args=normal`을 사용한다. 데모는 임시 클러스터에 전용 계정을 만들고 기존 로컬 DB를 사용하지 않는다.
 
 최초 기동 시 Flyway가 프로필별 스키마와 테이블을 만든다. 외부 DB는 제약 위반 시 SQL 인자와 중복 키를 기록할 수 있다. 테스트 전 DB 관리자와 로그 상세값·바인드 변수 비기록 설정을 확인한다.
 
 ```powershell
-# 정상 승인과 전액 취소
-.\gradlew.bat bootRun
+# 문서를 끄고 정상 승인과 전액 취소를 시연하려면 기존 앱을 종료하고 실행한다.
+.\gradlew.bat bootRun --args="--spring.profiles.active=mock"
 
 # 응답 유실을 재현할 때는 위 앱을 종료한 후 실행
-.\gradlew.bat bootRun --args="--payments.mock.lose-confirm-response=true --payments.mock.lose-cancel-response=true"
+.\gradlew.bat bootRun --args="--spring.profiles.active=mock --payments.mock.lose-confirm-response=true --payments.mock.lose-cancel-response=true"
 ```
 
 같은 DB에서 재시작한 뒤 보관한 내부 ID로 상세 조회한다. 테스트 전용 의존성과 데모는 배포용 JAR에서 제외된다.
 
 ## 토스 테스트 환경
 
-1. [결제창형 가이드](https://docs.tosspayments.com/guides/v2/payment-widget/integration-window)와 [SDK 초기화 문서](https://docs.tosspayments.com/sdk/v2/js/environment)를 기준으로 같은 상점의 **주문서형·결제창형 테스트 키**를 준비한다. `TOSS_CLIENT_KEY`는 `test_gck_`, `TOSS_SECRET_KEY`는 `test_gsk_`로 시작해야 한다. 서버 프로세스 환경변수로만 주입한다. 키를 저장소·실행 인자·채팅·로그에 붙여 넣지 않는다. 누락, 라이브 키, 다른 제품 키는 시작 시 거부한다. 실제로 한 쌍인지 여부는 외부 검증이 필요하다.
+1. [결제창형 가이드](https://docs.tosspayments.com/guides/v2/payment-widget/integration-window)와 [SDK 초기화 문서](https://docs.tosspayments.com/sdk/v2/js/environment)를 기준으로 같은 상점의 **주문서형·결제창형 테스트 키**를 준비한다. `JJS_TOSS_TEST_CLIENT_KEY`는 `test_gck_`, `JJS_TOSS_TEST_SECRET_KEY`는 `test_gsk_`로 시작해야 한다. 서버 프로세스 환경변수로만 주입한다. 키를 저장소·실행 인자·채팅·로그에 붙여 넣지 않는다. 누락, 라이브 키, 다른 제품 키는 시작 시 거부한다. 실제로 한 쌍인지 여부는 외부 검증이 필요하다.
 2. 전용 PostgreSQL과 DB 접속 환경변수를 준비한다. 기본 DB URL은 `jdbc:postgresql://127.0.0.1:5432/jjs_payment_toss_test`다. 데모를 종료하고 아래 명령으로 기동한다.
 
 ```powershell
-# 위에서 전용 DB 계정과 비밀번호를 설정한 세션에서 실행한다.
-$env:TOSS_CLIENT_KEY = [Net.NetworkCredential]::new('', (Read-Host 'Test client key' -AsSecureString)).Password
-$env:TOSS_SECRET_KEY = [Net.NetworkCredential]::new('', (Read-Host 'Test secret key' -AsSecureString)).Password
+# mock 서버가 실행 중이면 먼저 종료한다.
+$env:JJS_TOSS_TEST_DB_URL = 'jdbc:postgresql://127.0.0.1:5432/jjs_payment_toss_test'
+$env:JJS_TOSS_TEST_DB_USER = 'jjs_toss_test'
+$env:JJS_TOSS_TEST_DB_PASSWORD = [Net.NetworkCredential]::new('', (Read-Host 'Toss test DB password' -AsSecureString)).Password
+$env:JJS_TOSS_TEST_CLIENT_KEY = [Net.NetworkCredential]::new('', (Read-Host 'Test client key' -AsSecureString)).Password
+$env:JJS_TOSS_TEST_SECRET_KEY = [Net.NetworkCredential]::new('', (Read-Host 'Test secret key' -AsSecureString)).Password
 .\gradlew.bat bootRun --args="--spring.profiles.active=toss-test"
 ```
 
-3. 로컬 화면의 **토스 테스트** 표시를 확인한다. 주문 생성 후 [결제창형 SDK](https://docs.tosspayments.com/sdk/v2/js/payment-window)에서 카드 일시불을 선택한다. `paymentRequest`에서 카드와 할부 개월 0을 확인한 뒤 인증을 요청한다. 콜백에 쓰는 브라우저 저장소를 허용하고 같은 탭에서 진행한다. 키·콜백 URL·카드 정보가 포함된 네트워크 캡처는 공유하지 않는다.
+3. 이 프로필에서는 Swagger UI가 열리지 않는다. 로컬 화면의 **토스 테스트** 표시를 확인한다. 주문 생성 후 [결제창형 SDK](https://docs.tosspayments.com/sdk/v2/js/payment-window)에서 카드 일시불을 선택한다. `paymentRequest`에서 카드와 할부 개월 0을 확인한 뒤 인증을 요청한다. 콜백에 쓰는 브라우저 저장소를 허용하고 같은 탭에서 진행한다. 키·콜백 URL·카드 정보가 포함된 네트워크 캡처는 공유하지 않는다.
 4. 승인 완료 후 새로고침과 재진입으로 APPROVED 이벤트 1건을 확인하고, 전액 취소 후 CANCELED 이벤트 1건을 확인한다. 토스 개발자센터 테스트 결제내역의 주문번호·승인액 10,000원·취소액 10,000원·잔액 0·상태를 대조한다. 결과가 불확실하면 기존 주문의 재조회만 사용한다.
 
 | 프로필 | 가맹점 스키마와 Flyway 이력 | 마이그레이션 | PG |

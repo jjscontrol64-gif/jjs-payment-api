@@ -27,7 +27,7 @@ class PaymentLoggingTest {
     void start(@TempDir Path dir) throws Exception {
         log = dir.resolve("payment.log");
         postgres = Demo.database();
-        db = JdbcClient.create(postgres.getPostgresDatabase());
+        db = JdbcClient.create(Demo.mockSource(postgres));
         app = new TestServer(postgres, log, true, true);
     }
 

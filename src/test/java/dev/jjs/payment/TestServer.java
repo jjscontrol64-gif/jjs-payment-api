@@ -39,6 +39,14 @@ final class TestServer implements AutoCloseable {
         this(postgres, log, loseResponse, loseCancel, profile, List.of("-jar", System.getProperty("payment.jar")), options);
     }
 
+    static TestServer sharedDatabase(EmbeddedPostgres pg, Path log, String profile) throws Exception {
+        var classes = Path.of(SharedDatabaseApplication.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+        return new TestServer(pg, log, false, false, profile, List.of(
+                "-Dloader.path=" + classes, "-Dloader.main=" + SharedDatabaseApplication.class.getName(),
+                "-cp", System.getProperty("payment.jar"), "org.springframework.boot.loader.launch.PropertiesLauncher"),
+                "--spring.datasource.url=" + Demo.url(pg, "postgres"), "--spring.datasource.username=postgres");
+    }
+
     static TestServer pauseAfterClaim(EmbeddedPostgres postgres, Path log) throws Exception {
         var classes = Path.of(ClaimPauseApplication.class.getProtectionDomain().getCodeSource().getLocation().toURI());
         return new TestServer(postgres, log, false, false, "mock", List.of(
@@ -52,13 +60,24 @@ final class TestServer implements AutoCloseable {
         builder.command().addAll(launcher);
         builder.command().addAll(List.of("--spring.profiles.active=" + profile,
                 "--server.port=0", "--server.address=127.0.0.1", "--spring.output.ansi.enabled=never",
-                "--spring.datasource.url=" + Demo.url(postgres), "--spring.datasource.username=postgres",
-                "--spring.datasource.password=", "--payments.mock.lose-confirm-response=" + loseResponse,
+                "--payments.mock.lose-confirm-response=" + loseResponse,
                 "--payments.mock.lose-cancel-response=" + loseCancel));
         builder.command().addAll(List.of(options));
         builder.redirectErrorStream(true).redirectOutput(log.toFile());
-        builder.environment().put("TOSS_CLIENT_KEY", "test_gck_" + java.util.UUID.randomUUID());
-        builder.environment().put("TOSS_SECRET_KEY", "test_gsk_" + java.util.UUID.randomUUID());
+        var env = builder.environment();
+        env.keySet().removeIf(name -> name.startsWith("JJS_") || name.startsWith("TOSS_")
+                || name.startsWith("SPRING_") || name.startsWith("PAYMENTS_"));
+        // Both profiles and stale legacy variables coexist, just as in a developer shell.
+        env.put("JJS_MOCK_DB_URL", Demo.url(postgres, "jjs_payment_mock"));
+        env.put("JJS_MOCK_DB_PASSWORD", java.util.UUID.randomUUID().toString());
+        env.put("JJS_TOSS_TEST_DB_URL", Demo.url(postgres, "jjs_payment_toss_test"));
+        env.put("JJS_TOSS_TEST_DB_PASSWORD", java.util.UUID.randomUUID().toString());
+        env.put("JJS_TOSS_TEST_CLIENT_KEY", "test_gck_" + java.util.UUID.randomUUID());
+        env.put("JJS_TOSS_TEST_SECRET_KEY", "test_gsk_" + java.util.UUID.randomUUID());
+        env.put("JJS_DB_URL", Demo.url(postgres, "postgres"));
+        env.put("JJS_DB_USER", "postgres");
+        env.put("TOSS_CLIENT_KEY", "invalid");
+        env.put("TOSS_SECRET_KEY", "invalid");
         process = builder.start();
         try {
             await().atMost(Duration.ofSeconds(60)).until(() -> !process.isAlive() || port(log) != null);

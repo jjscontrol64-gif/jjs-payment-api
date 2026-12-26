@@ -28,7 +28,7 @@ class PaymentRecoveryTest {
     @BeforeAll
     void start(@TempDir Path dir) throws Exception {
         postgres = Demo.database();
-        db = JdbcClient.create(postgres.getPostgresDatabase());
+        db = JdbcClient.create(Demo.mockSource(postgres));
         app = new TestServer(postgres, dir.resolve("app.log"), true);
     }
 
@@ -132,7 +132,7 @@ class PaymentRecoveryTest {
         var order = create();
         confirm(order, 202);
         var worker = Executors.newSingleThreadExecutor();
-        try (var lock = postgres.getPostgresDatabase().getConnection()) {
+        try (var lock = Demo.mockSource(postgres).getConnection()) {
             lock.setAutoCommit(false);
             lock.createStatement().execute("LOCK TABLE payment_mock.payment_events IN SHARE MODE");
             var failed = worker.submit(() -> app.post(order.reconcile(), 503));
@@ -212,7 +212,7 @@ class PaymentRecoveryTest {
         var barrier = new CyclicBarrier(10);
         var pool = Executors.newFixedThreadPool(10);
         var results = new ArrayList<Future<JsonNode>>();
-        try (var lock = postgres.getPostgresDatabase().getConnection()) {
+        try (var lock = Demo.mockSource(postgres).getConnection()) {
             lock.setAutoCommit(false);
             // Hold only the PG write. Nine duplicates must return while the owner is blocked.
             lock.createStatement().execute("LOCK TABLE mock_pg.approvals IN ACCESS EXCLUSIVE MODE");
@@ -261,7 +261,7 @@ class PaymentRecoveryTest {
     void lookupBeforePgWriteAndLateLostReplyCannotOverwriteNewerState() throws Exception {
         var order = create();
         var worker = Executors.newSingleThreadExecutor();
-        try (var lock = postgres.getPostgresDatabase().getConnection()) {
+        try (var lock = Demo.mockSource(postgres).getConnection()) {
             lock.setAutoCommit(false);
             // Block INSERT but allow the faster lookup to observe a missing PG record.
             lock.createStatement().execute("LOCK TABLE mock_pg.approvals IN SHARE MODE");

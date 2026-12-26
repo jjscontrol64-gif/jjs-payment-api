@@ -14,7 +14,6 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
-import org.springframework.boot.SpringApplication;
 import tools.jackson.databind.json.JsonMapper;
 
 import static org.assertj.core.api.Assertions.*;
@@ -182,10 +181,7 @@ class TossPaymentGatewayTest {
     @Test
     void realStoreRecoversBothLostHttpResponsesUsingOnlyLookups() throws Exception {
         try (var pg = Demo.database();
-             var ctx = SpringApplication.run(PaymentApplication.class,
-                     "--spring.main.web-application-type=none", "--spring.profiles.active=mock",
-                     "--spring.datasource.url=" + Demo.url(pg), "--spring.datasource.username=postgres",
-                     "--spring.datasource.password=")) {
+             var ctx = Demo.mockApp(pg, "--spring.main.web-application-type=none")) {
             var service = new PaymentService(ctx.getBean(PaymentStore.class), gateway,
                     Clock.systemUTC(), Duration.ofSeconds(90));
             var order = service.create(UUID.randomUUID());

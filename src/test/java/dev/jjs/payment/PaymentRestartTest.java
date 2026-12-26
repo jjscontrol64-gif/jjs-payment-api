@@ -12,7 +12,7 @@ class PaymentRestartTest {
     @Test
     void failedEventWriteRollsBackPaidThenNewJvmRecoversFromExistingLedger(@TempDir Path dir) throws Exception {
         try (var postgres = Demo.database()) {
-            var db = JdbcClient.create(postgres.getPostgresDatabase());
+            var db = JdbcClient.create(Demo.mockSource(postgres));
             String path;
             String request;
             UUID operation;

@@ -32,8 +32,8 @@ class ProfileIsolationTest {
     @Test
     void sameDatabaseDoesNotExposeOrdersOrOperationsAcrossProfiles(@TempDir Path dir) throws Exception {
         try (var pg = Demo.database();
-             var mock = new TestServer(pg, dir.resolve("mock.log"), false);
-             var toss = new TestServer(pg, dir.resolve("toss.log"), false, false, "toss-test")) {
+             var mock = TestServer.sharedDatabase(pg, dir.resolve("mock.log"), "mock");
+             var toss = TestServer.sharedDatabase(pg, dir.resolve("toss.log"), "toss-test")) {
             var db = JdbcClient.create(pg.getPostgresDatabase());
             assertThat(mock.get("/api/checkout").get("mode").asString()).isEqualTo("mock");
             var config = toss.get("/api/checkout");

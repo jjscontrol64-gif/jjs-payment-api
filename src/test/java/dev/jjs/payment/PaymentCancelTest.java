@@ -26,7 +26,7 @@ class PaymentCancelTest {
     @BeforeAll
     void start(@TempDir Path dir) throws Exception {
         postgres = Demo.database();
-        db = JdbcClient.create(postgres.getPostgresDatabase());
+        db = JdbcClient.create(Demo.mockSource(postgres));
         app = new TestServer(postgres, dir.resolve("app.log"), false);
         lossy = new TestServer(postgres, dir.resolve("loss.log"), false, true);
     }
@@ -65,7 +65,7 @@ class PaymentCancelTest {
         var barrier = new CyclicBarrier(2);
         var pool = Executors.newFixedThreadPool(2);
         var replies = new ExecutorCompletionService<JsonNode>(pool);
-        try (var lock = postgres.getPostgresDatabase().getConnection()) {
+        try (var lock = Demo.mockSource(postgres).getConnection()) {
             lock.setAutoCommit(false);
             lock.createStatement().execute("LOCK TABLE mock_pg.approvals IN SHARE MODE");
             for (int i = 0; i < 2; i++) {

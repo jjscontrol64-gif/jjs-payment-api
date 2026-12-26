@@ -13,7 +13,7 @@ class PaymentCancelRestartTest {
     @Test
     void upgradedApprovalSurvivesCancelEventFailureAndRestart(@TempDir Path dir) throws Exception {
         try (var postgres = Demo.database()) {
-            var source = postgres.getPostgresDatabase();
+            var source = Demo.mockSource(postgres);
             Flyway.configure().dataSource(source).defaultSchema("payment_mock").schemas("payment_mock", "mock_pg")
                     .locations("classpath:db/migration", "classpath:db/mock").target("2").load().migrate();
             var db = JdbcClient.create(source);

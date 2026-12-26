@@ -4,7 +4,6 @@ import java.time.Clock;
 import java.time.Duration;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.SpringApplication;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
 import static dev.jjs.payment.Payment.Status.*;
@@ -14,14 +13,11 @@ class PaymentLateResponseTest {
     @Test
     void delayedSuccessfulApprovalCannotOverwriteRecoveredAndCanceledPayment() throws Exception {
         try (var postgres = Demo.database();
-             var context = SpringApplication.run(PaymentApplication.class,
-                     "--spring.main.web-application-type=none", "--spring.profiles.active=mock",
-                     "--spring.datasource.url=" + Demo.url(postgres), "--spring.datasource.username=postgres",
-                     "--spring.datasource.password=", "--payments.stale-after=90s",
+             var context = Demo.mockApp(postgres, "--spring.main.web-application-type=none", "--payments.stale-after=90s",
                      "--payments.mock.lose-cancel-response=false")) {
             var service = context.getBean(PaymentService.class);
             var order = service.create(UUID.randomUUID());
-            var db = JdbcClient.create(postgres.getPostgresDatabase());
+            var db = JdbcClient.create(Demo.mockSource(postgres));
             // Deliver the original DONE only after another request has reconciled and canceled it.
             var delayed = new MockPaymentGateway(db, false, false) {
                 @Override

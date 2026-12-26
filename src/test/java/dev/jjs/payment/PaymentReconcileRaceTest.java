@@ -11,7 +11,6 @@ import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.springframework.boot.SpringApplication;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
@@ -30,11 +29,8 @@ class PaymentReconcileRaceTest {
     @BeforeAll
     void start() throws Exception {
         postgres = Demo.database();
-        db = JdbcClient.create(postgres.getPostgresDatabase());
-        context = SpringApplication.run(PaymentApplication.class,
-                "--spring.main.web-application-type=none", "--spring.profiles.active=mock",
-                "--spring.datasource.url=" + Demo.url(postgres), "--spring.datasource.username=postgres",
-                "--spring.datasource.password=", "--payments.mock.lose-confirm-response=true",
+        db = JdbcClient.create(Demo.mockSource(postgres));
+        context = Demo.mockApp(postgres, "--spring.main.web-application-type=none", "--payments.mock.lose-confirm-response=true",
                 "--payments.mock.lose-cancel-response=true");
         store = context.getBean(PaymentStore.class);
         service = context.getBean(PaymentService.class);
@@ -139,7 +135,7 @@ class PaymentReconcileRaceTest {
         var verified = new HeldLookup(db);
         var stale = new HeldLookup(db);
         var pool = Executors.newFixedThreadPool(3);
-        try (var lock = postgres.getPostgresDatabase().getConnection()) {
+        try (var lock = Demo.mockSource(postgres).getConnection()) {
             var finalResult = pool.submit(() -> with(verified).reconcile(lost.id(), UUID.randomUUID()));
             assertThat(verified.captured.await(5, TimeUnit.SECONDS)).isTrue();
             // Simulate lagging snapshots for the next three lookups.

@@ -30,7 +30,7 @@ class PaymentPreGatewayCrashTest {
     @Test
     void restartAfterBothClaimCommitsCannotReplayEitherWrite(@TempDir Path dir) throws Exception {
         try (var pg = Demo.database()) {
-            var db = JdbcClient.create(pg.getPostgresDatabase());
+            var db = JdbcClient.create(Demo.mockSource(pg));
             Order approval;
             Order cancel;
             try (var app = new TestServer(pg, dir.resolve("prepare.log"), false)) {

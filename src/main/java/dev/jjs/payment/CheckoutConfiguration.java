@@ -3,13 +3,21 @@ package dev.jjs.payment;
 import java.net.URI;
 import java.time.Duration;
 import org.springframework.beans.factory.config.BeanFactoryPostProcessor;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
 import org.springframework.core.env.Environment;
 
 @Configuration(proxyBeanMethods = false)
+@EnableConfigurationProperties(CheckoutConfiguration.TossKeys.class)
 class CheckoutConfiguration {
+    @ConfigurationProperties("payments.toss")
+    record TossKeys(String clientKey, String secretKey) {
+        @Override public String toString() { return "TossKeys[redacted]"; }
+    }
+
     // Check the profile and all schema selectors before any Flyway migration runs.
     @Bean
     static BeanFactoryPostProcessor paymentIsolation(Environment env) {
@@ -25,7 +33,11 @@ class CheckoutConfiguration {
                     || !locations.equals(env.getProperty("spring.flyway.locations"))) {
                 throw new IllegalStateException("Select one payment profile with its dedicated schemas");
             }
-            if (toss) requireTestKeys(System.getenv("TOSS_CLIENT_KEY"), System.getenv("TOSS_SECRET_KEY"));
+            if (!env.getProperty("spring.flyway.enabled", Boolean.class, true)
+                    || env.containsProperty("spring.flyway.url") || env.containsProperty("spring.flyway.user")
+                    || env.containsProperty("spring.flyway.password")) {
+                throw new IllegalStateException("Flyway must use the application data source");
+            }
         };
     }
 
@@ -38,17 +50,17 @@ class CheckoutConfiguration {
 
     @Bean
     @Profile("toss-test & !mock")
-    TossPaymentGateway tossGateway() {
+    TossPaymentGateway tossGateway(TossKeys keys) {
         return new TossPaymentGateway(URI.create("https://api.tosspayments.com"),
-                System.getenv("TOSS_SECRET_KEY"), Duration.ofSeconds(60));
+                keys.secretKey(), Duration.ofSeconds(60));
     }
 
     record Checkout(String mode, String clientKey, int reasonLimit) {}
 
     @Bean
-    Checkout checkout(Environment env, PaymentGateway gateway) {
+    Checkout checkout(Environment env, PaymentGateway gateway, TossKeys keys) {
         return env.matchesProfiles("toss-test")
-                ? new Checkout("toss-test", System.getenv("TOSS_CLIENT_KEY"), gateway.reasonLimit())
+                ? new Checkout("toss-test", keys.clientKey(), gateway.reasonLimit())
                 : new Checkout("mock", null, gateway.reasonLimit());
     }
 }
