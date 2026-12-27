@@ -14,6 +14,8 @@ header { background: white; border-bottom: 1px solid var(--line) }
 #mode:before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #0ba67c }
 .tag[data-state=UNKNOWN], .tag[data-state=CANCELING], .tag[data-state=CONFIRMING] { background: #fff4d8; color: #865615 }
 .tag[data-state=FAILED] { color: #aa353b; background: #ffebed }
+.environment { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 4px 12px }
+#environment { font-size: 13px; color: var(--muted); letter-spacing: 0 }
 .heading { margin: 48px 0 26px }
 h1 { font-size: 32px; letter-spacing: -.055em }
 h2 { font-size: 19px; letter-spacing: -.045em }
@@ -30,6 +32,7 @@ dt { color: var(--muted) }
 dd { margin: 0; text-align: right; font-weight: 600; overflow-wrap: anywhere }
 #number { color: var(--muted); font-size: 13px; font-weight: 500; user-select: all }
 #notice:not(:empty) { margin: 0 0 14px; padding: 12px; border-radius: 10px; font-size: 14px; background: #f5f8f9; color: #425961 }
+#notice[data-error]:not(:empty) { background: #ffebed; color: #8f2730 }
 button, input { border: 1px solid #d9e3e4; border-radius: 11px; padding: 11px 16px; background: white; color: inherit; font: inherit; font-weight: 600; font-size: 14px; letter-spacing: -.025em; white-space: nowrap }
 button { cursor: pointer; transition: filter .15s }
 button:hover { filter: brightness(.94) }
@@ -65,7 +68,8 @@ dialog label { font-size: 14px }
 dialog button { flex: 1 }
 @media (max-width: 790px) {
   .wrap { width: min(100% - 32px, 520px) }
-  .bar { height: 63px }
+  .bar { min-height: 63px; height: auto; padding: 10px 0 }
+  #environment { font-size: 12px; text-align: right }
   .heading { margin: 28px 0 20px }
   h1 { font-size: 26px }
   p { font-size: 14px }

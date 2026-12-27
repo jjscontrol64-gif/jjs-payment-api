@@ -2,6 +2,7 @@ package dev.jjs.payment;
 
 import java.net.URI;
 import java.time.Duration;
+import java.time.Instant;
 import org.springframework.beans.factory.config.BeanFactoryPostProcessor;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -55,12 +56,14 @@ class CheckoutConfiguration {
                 keys.secretKey(), Duration.ofSeconds(60));
     }
 
-    record Checkout(String mode, String clientKey, int reasonLimit) {}
+    // The database name is the one verified against the live connection before migration.
+    record Checkout(String mode, String clientKey, int reasonLimit, String database, Instant startedAt) {}
 
     @Bean
-    Checkout checkout(Environment env, PaymentGateway gateway, TossKeys keys) {
-        return env.matchesProfiles("toss-test")
-                ? new Checkout("toss-test", keys.clientKey(), gateway.reasonLimit())
-                : new Checkout("mock", null, gateway.reasonLimit());
+    Checkout checkout(Environment env, PaymentGateway gateway, TossKeys keys,
+            PaymentDatabaseConfiguration.Target target) {
+        boolean toss = env.matchesProfiles("toss-test");
+        return new Checkout(toss ? "toss-test" : "mock", toss ? keys.clientKey() : null,
+                gateway.reasonLimit(), target.database(), Instant.now());
     }
 }

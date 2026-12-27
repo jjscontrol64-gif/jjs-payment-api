@@ -213,7 +213,21 @@ $env:JJS_TOSS_TEST_SECRET_KEY = [Net.NetworkCredential]::new('', (Read-Host 'Tes
 .\gradlew.bat bootRun --args="--spring.profiles.active=toss-test"
 ```
 
-3. 이 프로필에서는 Swagger UI가 열리지 않는다. 로컬 화면의 **토스 테스트** 표시를 확인한다. 주문 생성 후 [결제창형 SDK](https://docs.tosspayments.com/sdk/v2/js/payment-window)에서 카드 일시불을 선택한다. `paymentRequest`에서 카드와 할부 개월 0을 확인한 뒤 인증을 요청한다. 콜백에 쓰는 브라우저 저장소를 허용하고 같은 탭에서 진행한다. 키·콜백 URL·카드 정보가 포함된 네트워크 캡처는 공유하지 않는다.
+3. 이 프로필에서는 Swagger UI가 열리지 않는다. 로컬 화면의 **토스 테스트** 표시를 확인한다. 주문 생성 후 [결제창형 SDK](https://docs.tosspayments.com/sdk/v2/js/payment-window)에서 카드 일시불을 선택한다. `paymentRequest`에서 카드와 할부 개월 0을 확인한 뒤 인증을 요청한다. 할부가 없는 5만 원 미만에서는 실제 SDK가 할부 값을 보내지 않으므로 값이 비어 있어도 진행하며, 승인 응답의 할부 개월은 서버가 다시 검사한다. 콜백에 쓰는 브라우저 저장소를 허용하고 같은 탭에서 진행한다. 키·콜백 URL·카드 정보가 포함된 네트워크 캡처는 공유하지 않는다.
+   결제창이 인증 없이 닫히면 화면의 빨간 안내에 있는 코드를 확인한다. 같은 코드가 브라우저 콘솔에 `[checkout]`으로 남는다. SDK 오류 문장은 표시하지 않는다.
+
+   | 코드 | 뜻 |
+   |---|---|
+   | `INSTALLMENT_MISSING` | 5만 원 이상인데 SDK가 할부 개월을 전달하지 않아 일시불인지 확인할 수 없음 |
+   | `CARD_INFO_MISSING` | SDK가 카드 선택 정보를 전달하지 않음 |
+   | `UNKNOWN/API_NO_RESPONSE` | 브라우저가 토스 API의 응답을 받지 못함. 네트워크나 확장 프로그램 차단을 확인 |
+   | `UNKNOWN/API_HTTP_상태코드` | 토스 API가 해당 HTTP 오류로 응답함 |
+   | `INSTALLMENT_NOT_ZERO` · `EASY_PAY_SELECTED` · `METHOD_NOT_CARD` | 할부, 간편결제, 카드 외 수단을 선택함 |
+   | `WINDOW_CLOSED` | 사용자가 결제창을 닫음 |
+   | `SDK_LOAD_FAILED` | 토스 SDK를 내려받지 못함 |
+   | `NO_REDIRECT` | 오류 없이 끝났지만 카드 인증 화면으로 이동하지 않음 |
+   | 그 밖의 대문자 코드 | [토스 SDK 에러 코드](https://docs.tosspayments.com/sdk/v2/error-codes)에서 확인 |
+
 4. 승인 완료 후 새로고침과 재진입으로 APPROVED 이벤트 1건을 확인하고, 전액 취소 후 CANCELED 이벤트 1건을 확인한다. 토스 개발자센터 테스트 결제내역의 주문번호·승인액 10,000원·취소액 10,000원·잔액 0·상태를 대조한다. 결과가 불확실하면 기존 주문의 재조회만 사용한다.
 
 | 프로필 | 가맹점 스키마와 Flyway 이력 | 마이그레이션 | PG |
@@ -248,7 +262,7 @@ $env:JJS_TOSS_TEST_SECRET_KEY = [Net.NetworkCredential]::new('', (Read-Host 'Tes
 
 [Swagger UI 실행과 검증 기록](docs/mock-swagger.md) · 로컬 `mock`에서 `payments.docs.enabled=true`로 켰을 때만 아래 6개 작업을 제공한다. 기존 결제 화면은 설정과 관계없이 사용할 수 있다.
 
-결제 API 5개 외에 화면 초기화용 `GET /api/checkout`이 프로필, 공개 클라이언트 키(mock은 null), 취소 사유 제한을 반환한다.
+결제 API 5개 외에 화면 초기화용 `GET /api/checkout`이 프로필, 공개 클라이언트 키(mock은 null), 취소 사유 제한, 연결을 확인한 DB 이름과 서버 시작 시각을 반환한다. 결제 화면 위쪽에 모드·DB 이름·시작 시각을 표시하므로 테스트 전에 의도한 서버인지 확인한다. 비밀번호와 시크릿 키는 반환하지 않는다.
 
 | 메서드 | 경로 | 동작 |
 |---|---|---|

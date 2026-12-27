@@ -2,6 +2,7 @@ package dev.jjs.payment;
 
 import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -27,8 +28,16 @@ class DatabaseIsolationTest {
                 String dbName = mock ? "jjs_payment_mock" : "jjs_payment_toss_test";
                 var db = JdbcClient.create(pg.getDatabase("postgres", dbName));
                 assertNoMigration(pg, dbName);
+                var starting = Instant.now();
                 try (var server = new TestServer(pg, dir.resolve(profile + ".log"), false, false, profile)) {
-                    assertThat(server.get("/api/checkout").path("mode").asString()).isEqualTo(profile);
+                    var checkout = server.get("/api/checkout");
+                    assertThat(checkout.path("mode").asString()).isEqualTo(profile);
+                    assertThat(checkout.path("database").asString()).isEqualTo(dbName);
+                    assertThat(Instant.parse(checkout.path("startedAt").asString()))
+                            .isBetween(starting, Instant.now());
+                    assertThat(server.get("/api/checkout").path("startedAt")).isEqualTo(checkout.path("startedAt"));
+                    assertThat(checkout.propertyNames()).containsExactlyInAnyOrder(
+                            "mode", "clientKey", "reasonLimit", "database", "startedAt");
                     var order = server.post("/api/payments", 201);
                     assertThat(db.sql("SELECT order_id FROM " + schema + ".payments")
                             .query(String.class).single()).isEqualTo(order.get("orderId").asString());

@@ -85,10 +85,23 @@ async function read() {
     : order.status === 'FAILED' ? '승인이 거절되었습니다. 새 주문을 만들어 주세요.' : '';
 }
 
+function showError(message) {
+  el('notice').dataset.error = '';
+  el('notice').textContent = message;
+}
+
+function showEnvironment() {
+  const started = new Date(config.startedAt).toLocaleString('ko-KR', {hour12: false});
+  el('mode').textContent = config.mode === 'mock' ? '모의 결제' : '토스 테스트';
+  el('environment').textContent = 'DB ' + config.database + ' · 서버 시작 ' + started;
+}
+
 // A failed write may already have reached the server. Refresh only, never repeat the POST.
 async function run(task) {
   if (busy) return;
   busy = true;
+  if ('error' in el('notice').dataset) el('notice').textContent = '';
+  delete el('notice').dataset.error;
   render();
   try {
     await task();
@@ -96,7 +109,7 @@ async function run(task) {
     if (id && config) {
       try { await read(); } catch { order = null; }
     }
-    el('notice').textContent = error.constructor === Error ? error.message : '처리 결과를 확인할 수 없습니다. 새로고침해 주세요.';
+    showError(error.constructor === Error ? error.message : '처리 결과를 확인할 수 없습니다. 새로고침해 주세요.');
   } finally {
     busy = false;
     render();
@@ -152,6 +165,8 @@ async function pay() {
   }
   const {openWindow} = await import('./toss.js');
   await openWindow(config.clientKey, order, back('success'), back('fail'));
+  // A redirect replaces this page while the request is still pending, so returning here means it never started.
+  throw new Error('카드 인증 화면으로 이동하지 않고 결제창이 닫혔습니다. (코드: NO_REDIRECT)');
 }
 
 async function handleReturn() {
@@ -159,7 +174,9 @@ async function handleReturn() {
   if (!state || query.get('state') !== state) throw new Error('인증 요청이 일치하지 않습니다. 주문 상태를 확인하세요.');
   sessionStorage.removeItem(nonceKey());
   if (query.get('result') !== 'success') {
-    el('notice').textContent = '카드 인증이 취소되었거나 실패했습니다. 주문 상태를 확인하세요.';
+    const {safeCode} = await import('./toss.js');
+    const code = safeCode(query.get('code'));
+    showError('카드 인증이 취소되었거나 실패했습니다. 주문 상태를 확인하세요.' + (code ? ' (코드: ' + code + ')' : ''));
     return;
   }
   const paymentKey = query.get('paymentKey');
@@ -179,7 +196,7 @@ window.addEventListener('pageshow', event => { if (event.persisted) location.rel
 
 run(async () => {
   config = await api('/api/checkout');
-  el('mode').textContent = config.mode === 'mock' ? '모의 결제' : '토스 테스트';
+  showEnvironment();
   if (id) {
     await read();
     if (callback) await handleReturn();
