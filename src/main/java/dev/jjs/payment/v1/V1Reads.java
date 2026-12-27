@@ -35,7 +35,7 @@ class V1Reads {
         return switch (orders.verify(caller,owned)) {
             case MISSING -> missing(traceId);
             case INACTIVE -> ResponseEntity.status(403).body(new Error("FORBIDDEN","Access denied",traceId));
-            case UNAVAILABLE -> unavailable(traceId);
+            case UNAVAILABLE, STATE_CONFLICT, RESERVATION_CONFLICT, AMOUNT_MISMATCH -> unavailable(traceId);
             case ALLOW -> {
                 var current = store.owned(caller,paymentId);
                 if (current.isEmpty()) yield missing(traceId);

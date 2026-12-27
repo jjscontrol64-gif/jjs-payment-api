@@ -134,14 +134,23 @@ final class PaymentAuthentication implements AuthenticationManager {
         }
         if (registration == null || !(jwt.getClaim("scope") instanceof String scope)) throw forbidden();
         boolean worker = registration.purpose() == PaymentCaller.Purpose.WORKER;
-        String required = worker ? "payment-events:read" : "payments:read";
-        if ((worker && !jwt.getSubject().equals(registration.workerSubject()))
-                || !Arrays.asList(scope.split(" ")).contains(required)) throw forbidden();
+        var scopes = Arrays.asList(scope.split(" "));
+        var authorities = new java.util.ArrayList<SimpleGrantedAuthority>();
+        if (worker) {
+            if (jwt.getSubject().equals(registration.workerSubject()) && scopes.contains("payment-events:read"))
+                authorities.add(new SimpleGrantedAuthority("payment-events:read"));
+        } else if (registration.purpose()==PaymentCaller.Purpose.CUSTOMER) {
+            if (registration.readable() && scopes.contains("payments:read"))
+                authorities.add(new SimpleGrantedAuthority("payments:read"));
+            if (registration.creatable() && scopes.contains("payments:create"))
+                authorities.add(new SimpleGrantedAuthority("payments:create"));
+        }
+        if (authorities.isEmpty()) throw forbidden();
 
         var caller = new PaymentCaller(registration.project(), issuer, jwt.getClaim("azp"),
                 jwt.getSubject(), registration.purpose());
         return UsernamePasswordAuthenticationToken.authenticated(caller, null,
-                List.of(new SimpleGrantedAuthority(required)));
+                authorities);
     }
 
     private void verifyActive(String token, String subject) {

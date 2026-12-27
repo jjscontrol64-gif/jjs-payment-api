@@ -19,23 +19,26 @@ public final class V1Store implements PaymentRegistry {
     // Apply the live client and scope checks in the same statement as each authorized read.
     private static final String ACCESS = """
             WITH access AS (
-                SELECT p.project_id, p.revision, p.verify_url, c.issuer, c.purpose, c.worker_subject
+                SELECT p.project_id, p.revision, p.verify_url, c.issuer, c.purpose, c.worker_subject, s.scope
                 FROM payment_v1.projects p
                 JOIN payment_v1.clients c USING (project_id)
                 JOIN payment_v1.client_scopes s USING (project_id,client_id,issuer,purpose)
                 WHERE p.enabled AND c.enabled AND c.issuer=:issuer AND c.azp=:client
                   AND c.audience='payment-api'
-                  AND ((c.purpose='CUSTOMER' AND s.scope='payments:read')
+                  AND ((c.purpose='CUSTOMER' AND s.scope IN ('payments:read','payments:create'))
                     OR (c.purpose='WORKER' AND s.scope='payment-events:read'))
             )
             """;
 
     @Override
     public Registration resolve(String issuer, String client) {
-        return db.sql(ACCESS + "SELECT project_id,purpose,worker_subject FROM access")
+        return db.sql(ACCESS + """
+                SELECT project_id,purpose,worker_subject,bool_or(scope<>'payments:create'),
+                       bool_or(scope='payments:create') FROM access GROUP BY project_id,purpose,worker_subject
+                """)
                 .param("issuer",issuer).param("client",client)
                 .query((rs,n) -> new Registration(rs.getString(1), PaymentCaller.Purpose.valueOf(rs.getString(2)),
-                        rs.getString(3))).optional().orElse(null);
+                        rs.getString(3),rs.getBoolean(4),rs.getBoolean(5))).optional().orElse(null);
     }
 
     record Snapshot(UUID paymentId, String externalOrderId, long amount, String currency, String status,
@@ -44,6 +47,10 @@ public final class V1Store implements PaymentRegistry {
     record Owned(Snapshot snapshot, String member, long reservation, long revision, Checker checker) {}
 
     Optional<Owned> owned(PaymentCaller caller, UUID id) {
+        return owned(caller,id,"payments:read");
+    }
+
+    Optional<Owned> owned(PaymentCaller caller, UUID id, String scope) {
         if (caller.purpose()!=PaymentCaller.Purpose.CUSTOMER) return Optional.empty();
         return read(ACCESS + """
                 SELECT p.external_order_id, p.amount, p.currency, p.status, cmd.action, o.member_ref,
@@ -57,9 +64,9 @@ public final class V1Store implements PaymentRegistry {
                     AND k.purpose='ORDER_CHECK' AND k.issuer=a.issuer
                     AND EXISTS (SELECT 1 FROM payment_v1.client_scopes s
                                 WHERE s.client_id=k.client_id AND s.scope='orders:verify')
-                WHERE a.purpose='CUSTOMER' AND a.project_id=:project AND p.payment_id=:id
+                WHERE a.purpose='CUSTOMER' AND a.scope=:scope AND a.project_id=:project AND p.payment_id=:id
                   AND o.issuer=a.issuer AND o.subject=:subject
-                """, caller, id).query((rs,n) -> {
+                """, caller, id).param("scope",scope).query((rs,n) -> {
                     String status = rs.getString("status");
                     String action = rs.getString("action");
                     String outcome = switch (status) {

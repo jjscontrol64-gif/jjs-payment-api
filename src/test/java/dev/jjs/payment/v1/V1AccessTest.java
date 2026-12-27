@@ -5,6 +5,7 @@ import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.UUID;
+import javax.sql.DataSource;
 import org.junit.jupiter.api.*;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -43,6 +44,7 @@ class V1AccessTest {
         var admin = JdbcClient.create(pg.getPostgresDatabase());
         admin.sql("CREATE ROLE jjs_v1_owner LOGIN").update();
         admin.sql("CREATE ROLE jjs_v1_reader LOGIN").update();
+        admin.sql("CREATE ROLE jjs_v1_creator LOGIN").update();
         admin.sql("CREATE DATABASE jjs_payment_v1 OWNER jjs_v1_owner").update();
         var source = pg.getDatabase("jjs_v1_owner","jjs_payment_v1");
         db = JdbcClient.create(source);
@@ -71,7 +73,15 @@ class V1AccessTest {
         admin.sql("REVOKE jjs_v1_owner FROM jjs_v1_reader").update();
         assertThat(db.sql("SELECT count(*) FROM pg_namespace WHERE nspname='payment_v1'").query(Integer.class).single()).isZero();
         store = new V1Database().v1Store(env);
-        try (var stream = getClass().getResourceAsStream("/v1-ownership.sql");
+        apply(source,"/v1-registry.sql");
+        apply(source,"/v1-ownership.sql");
+        game = id("SELECT payment_id FROM payment_v1.payments WHERE project_id='GAME'");
+        shop = id("SELECT payment_id FROM payment_v1.payments WHERE project_id='SHOP'");
+        event = id("SELECT event_id FROM payment_v1.result_outbox");
+    }
+
+    static void apply(DataSource source, String resource) throws Exception {
+        try (var stream = V1AccessTest.class.getResourceAsStream(resource);
              var conn = source.getConnection(); var stmt = conn.createStatement()) {
             conn.setAutoCommit(false);
             for (String sql : new String(stream.readAllBytes(),StandardCharsets.UTF_8).split("-- next transaction")) {
@@ -79,9 +89,6 @@ class V1AccessTest {
                 conn.commit();
             }
         }
-        game = id("SELECT payment_id FROM payment_v1.payments WHERE project_id='GAME'");
-        shop = id("SELECT payment_id FROM payment_v1.payments WHERE project_id='SHOP'");
-        event = id("SELECT event_id FROM payment_v1.result_outbox");
     }
 
     private UUID id(String sql) { return db.sql(sql).query(UUID.class).single(); }

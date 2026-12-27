@@ -46,7 +46,7 @@ def main():
             db.execute(sql.SQL("CREATE ROLE jjs_mock LOGIN PASSWORD {}").format(sql.Literal(password)))
             db.execute("CREATE DATABASE jjs_payment_mock OWNER jjs_mock")
             if with_db:
-                db_keys = {name: secrets.token_urlsafe(36) for name in ("jjs_v1_owner","jjs_v1_reader")}
+                db_keys = {name: secrets.token_urlsafe(36) for name in ("jjs_v1_owner","jjs_v1_reader","jjs_v1_creator")}
                 for role, secret in db_keys.items():
                     db.execute(sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(sql.Identifier(role),sql.Literal(secret)))
                 db.execute("CREATE DATABASE jjs_payment_v1 OWNER jjs_v1_owner")
@@ -115,7 +115,8 @@ def main():
                 owner = stack.enter_context(psycopg.connect(host="127.0.0.1", port=DB_PORT, user="jjs_v1_owner",
                             password=db_keys["jjs_v1_owner"], dbname="jjs_payment_v1", autocommit=True, connect_timeout=5))
                 subject = str(uuid.UUID(users["game-web"][2]["sub"]))
-                fixture = (PAYMENT / "src/test/resources/v1-ownership.sql").read_text(encoding="utf-8")
+                fixture = "".join((PAYMENT / "src/test/resources" / name).read_text(encoding="utf-8")
+                                  for name in ("v1-registry.sql","v1-ownership.sql"))
                 fixture = fixture.replace("https://id.invalid/realms/test", ISSUER).replace("'person'", f"'{subject}'")
                 # Only disposable service-account subjects are substituted into the fixture.
                 for project in ("game","shop"):

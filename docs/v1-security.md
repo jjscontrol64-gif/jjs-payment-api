@@ -14,12 +14,15 @@
 
 ## 동작 범위
 
-[PaymentSecurity](../src/main/java/dev/jjs/payment/security/PaymentSecurity.java)가 다음 두 요청만 Bearer 인증 체인에 연결한다. 두 경로 모두 세션·폼 로그인·Basic 인증·요청 캐시를 사용하지 않는다. [TraceFilter](../src/main/java/dev/jjs/payment/TraceFilter.java)는 인증 전에 요청별 UUID를 만든다.
+[PaymentSecurity](../src/main/java/dev/jjs/payment/security/PaymentSecurity.java)가 다음 요청만 Bearer 인증 체인에 연결한다. 모든 경로가 세션·폼 로그인·Basic 인증·요청 캐시를 사용하지 않는다. [TraceFilter](../src/main/java/dev/jjs/payment/TraceFilter.java)는 인증 전에 요청별 UUID를 만든다.
 
 | 경로 | 등록 유형 | 필수 scope |
 |---|---|---|
 | GET /v1/payments/{id} | CUSTOMER | payments:read |
 | GET /v1/events/{eventId} | WORKER, 등록된 기계 주체와 sub 일치 | payment-events:read |
+| POST /v1/payments, 2026-12-27 추가 | CUSTOMER. payments.v1.creation.enabled가 true일 때만 연결하며 기본은 404 | payments:create |
+
+등록부의 허용 작업과 토큰 scope에 모두 있는 권한만 부여한다. 조회 권한으로 생성하거나 생성 권한으로 조회할 수 없다. 정적 클라이언트 매핑은 조회만 허용하므로 결제 생성에는 [전용 DB 모드](v1-database.md)가 필요하다.
 
 **기본 실행은 조회 핸들러를 열지 않는다.** 정적 매핑 시험에서는 올바른 인증도 MVC 도달 후 404를 받는다. 2026-12-27부터 [전용 DB 모드](v1-database.md)는 DB 등록부와 단건 조회 두 개를 활성화한다. 정적 클라이언트 매핑과 동시에 사용할 수 없다. 미구현 쓰기, 목록 조회, 다른 경로는 최종 체인에서 차단한다. 인증 통과만으로 회원·거래·이벤트 접근이 허용되지 않는다.
 

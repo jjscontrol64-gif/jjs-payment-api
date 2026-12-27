@@ -40,6 +40,8 @@ class PaymentSecurity {
         var paths = PathPatternRequestMatcher.withDefaults();
         var payments = paths.matcher(HttpMethod.GET, DETAIL);
         var events = paths.matcher(HttpMethod.GET, EVENT);
+        RequestMatcher create = env.getProperty("payments.v1.creation.enabled", Boolean.class, false)
+                ? paths.matcher(HttpMethod.POST, "/v1/payments") : request -> false;
         var manager = PaymentAuthentication.from(env, registry.getIfAvailable());
         var bearer = new DefaultBearerTokenResolver();
         var converter = new BearerTokenAuthenticationConverter();
@@ -62,8 +64,10 @@ class PaymentSecurity {
             }
         });
         return stateless(http)
-                .securityMatcher(new OrRequestMatcher(payments, events))
+                .securityMatcher(new OrRequestMatcher(payments, events, create))
+                .csrf(csrf -> csrf.ignoringRequestMatchers(create))
                 .authorizeHttpRequests(rules -> rules
+                        .requestMatchers(create).hasAuthority("payments:create")
                         .requestMatchers(payments).hasAuthority("payments:read")
                         .requestMatchers(events).hasAuthority("payment-events:read")
                         .anyRequest().denyAll())

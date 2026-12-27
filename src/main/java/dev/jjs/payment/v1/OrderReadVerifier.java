@@ -24,7 +24,7 @@ import tools.jackson.databind.json.JsonMapper;
 @Component
 @ConditionalOnProperty(name="payments.v1.database.enabled", havingValue="true")
 class OrderReadVerifier {
-    enum Decision { ALLOW, MISSING, INACTIVE, UNAVAILABLE }
+    enum Decision { ALLOW, MISSING, INACTIVE, UNAVAILABLE, AMOUNT_MISMATCH, STATE_CONFLICT, RESERVATION_CONFLICT }
 
     record Target(String url, String client, String audience, String credentialRef, String secret) {
         @Override public String toString() { return "Target[redacted]"; }
@@ -55,6 +55,10 @@ class OrderReadVerifier {
     }
 
     Decision verify(PaymentCaller caller, V1Store.Owned row) {
+        return verify(caller,row,"READ");
+    }
+
+    Decision verify(PaymentCaller caller, V1Store.Owned row, String action) {
         Target target = targets.get(caller.project());
         if (target == null || target.secret()==null || target.secret().isBlank()
                 || !caller.issuer().startsWith("https://") || row.checker().client()==null
@@ -69,8 +73,8 @@ class OrderReadVerifier {
             var p = row.snapshot();
             var binding = new HashMap<String,Object>();
             binding.put("verificationId",UUID.randomUUID().toString());
-            binding.put("action","READ");
-            binding.put("paymentId",p.paymentId().toString());
+            binding.put("action",action);
+            if (!action.equals("CREATE")) binding.put("paymentId",p.paymentId().toString());
             binding.put("externalOrderId",p.externalOrderId());
             binding.put("reservationVersion",row.reservation());
             binding.put("amount",p.amount());
@@ -110,6 +114,12 @@ class OrderReadVerifier {
                         String reason = body.path("code").asString();
                         if (code==404 && "NOT_FOUND".equals(reason)) return Decision.MISSING;
                         if (code==403 && "MEMBER_INACTIVE".equals(reason)) return Decision.INACTIVE;
+                        if (code==409 && !action.equals("READ")) return switch (reason) {
+                            case "STATE_CONFLICT" -> Decision.STATE_CONFLICT;
+                            case "AMOUNT_MISMATCH" -> Decision.AMOUNT_MISMATCH;
+                            case "RESERVATION_CONFLICT" -> Decision.RESERVATION_CONFLICT;
+                            default -> Decision.UNAVAILABLE;
+                        };
                         return Decision.UNAVAILABLE;
                     });
         } catch (RuntimeException failure) {

@@ -17,6 +17,7 @@ class V1DatabaseTest {
             var admin = JdbcClient.create(pg.getPostgresDatabase());
             admin.sql("CREATE ROLE jjs_v1_owner LOGIN").update();
             admin.sql("CREATE ROLE jjs_v1_reader LOGIN").update();
+            admin.sql("CREATE ROLE jjs_v1_creator LOGIN").update();
             admin.sql("CREATE DATABASE jjs_payment_v1 OWNER jjs_v1_owner").update();
             var db = JdbcClient.create(pg.getDatabase("jjs_v1_owner","jjs_payment_v1"));
             String[] options = {"--server.port=0", "--payments.v1.database.enabled=true", "--payments.docs.enabled=true",
@@ -28,8 +29,8 @@ class V1DatabaseTest {
                     "--payments.v1.security.secret=" + UUID.randomUUID()};
             for (int start = 0; start < 2; start++) {
                 try (var app = Demo.mockApp(pg, options)) {
-                    assertThat(db.sql("SELECT count(*) FROM payment_v1.flyway_schema_history WHERE version='5' AND success")
-                            .query(Integer.class).single()).isOne();
+                    assertThat(db.sql("SELECT version FROM payment_v1.flyway_schema_history WHERE success AND version IS NOT NULL ORDER BY installed_rank")
+                            .query(String.class).list()).containsExactly("5","6");
                     assertThat(JdbcClient.create(Demo.mockSource(pg)).sql(
                             "SELECT count(*) FROM pg_namespace WHERE nspname='payment_v1'").query(Integer.class).single()).isZero();
                     if (start==1) {
