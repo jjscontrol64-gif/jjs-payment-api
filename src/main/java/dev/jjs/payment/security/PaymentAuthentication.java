@@ -1,5 +1,6 @@
 package dev.jjs.payment.security;
 
+import dev.jjs.payment.security.PaymentRegistry.Registration;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.time.Duration;
@@ -9,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.core.env.Environment;
+import org.springframework.dao.DataAccessException;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.security.authentication.AuthenticationManager;
@@ -36,17 +38,16 @@ import org.springframework.web.client.RestTemplate;
 import tools.jackson.databind.JsonNode;
 
 final class PaymentAuthentication implements AuthenticationManager {
-    record Registration(String project, PaymentCaller.Purpose purpose, String workerSubject) {}
     record Settings(String issuer, String secret, Map<String, Registration> clients) {
         @Override public String toString() { return "Settings[redacted]"; }
     }
 
     private final JwtDecoder decoder;
     private final RestClient online;
-    private final Map<String, Registration> clients;
+    private final PaymentRegistry registry;
     private final String issuer;
 
-    static AuthenticationManager from(Environment env) {
+    static AuthenticationManager from(Environment env, PaymentRegistry database) {
         if (!env.getProperty("payments.v1.security.enabled", Boolean.class, false)) {
             return authentication -> { throw unavailable(); };
         }
@@ -55,13 +56,14 @@ final class PaymentAuthentication implements AuthenticationManager {
         String[] profiles = env.getActiveProfiles();
         if (profiles.length == 0) profiles = env.getDefaultProfiles();
         return new PaymentAuthentication(settings, Arrays.equals(profiles, new String[]{"mock"})
-                && "127.0.0.1".equals(env.getProperty("server.address")));
+                && "127.0.0.1".equals(env.getProperty("server.address")), database);
     }
 
-    PaymentAuthentication(Settings settings, boolean localMock) {
+    PaymentAuthentication(Settings settings, boolean localMock, PaymentRegistry database) {
         issuer = settings.issuer();
+        boolean configuredClients = settings.clients() != null && !settings.clients().isEmpty();
         if (issuer == null || settings.secret() == null || settings.secret().isBlank()
-                || settings.clients() == null || settings.clients().isEmpty()) {
+                || (database != null && configuredClients) || (database == null && !configuredClients)) {
             throw new IllegalStateException("Incomplete v1 security settings");
         }
         URI uri = URI.create(issuer);
@@ -71,7 +73,8 @@ final class PaymentAuthentication implements AuthenticationManager {
                 || !uri.getRawPath().matches("/realms/[A-Za-z0-9_-]+")) {
             throw new IllegalStateException("Invalid fixed Keycloak issuer");
         }
-        clients = Map.copyOf(settings.clients());
+        Map<String, Registration> clients = database == null ? Map.copyOf(settings.clients()) : Map.of();
+        registry = database == null ? (iss, client) -> clients.get(client) : database;
         clients.forEach((id, registration) -> {
             if (id.isBlank() || registration.project() == null || registration.project().isBlank()
                     || registration.purpose() == null
@@ -123,7 +126,12 @@ final class PaymentAuthentication implements AuthenticationManager {
         verifyActive(token, jwt.getSubject());
 
         // A valid but unregistered or underprivileged caller must produce 403, never a usable principal.
-        Registration registration = jwt.getClaim("azp") instanceof String client ? clients.get(client) : null;
+        Registration registration;
+        try {
+            registration = jwt.getClaim("azp") instanceof String client ? registry.resolve(issuer, client) : null;
+        } catch (DataAccessException offline) {
+            throw unavailable();
+        }
         if (registration == null || !(jwt.getClaim("scope") instanceof String scope)) throw forbidden();
         boolean worker = registration.purpose() == PaymentCaller.Purpose.WORKER;
         String required = worker ? "payment-events:read" : "payments:read";

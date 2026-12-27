@@ -21,7 +21,7 @@
 | GET /v1/payments/{id} | CUSTOMER | payments:read |
 | GET /v1/events/{eventId} | WORKER, 등록된 기계 주체와 sub 일치 | payment-events:read |
 
-**업무 핸들러가 아직 없다.** 올바른 인증은 MVC까지 도달한 뒤 404를 받는다. 테스트 전용 핸들러는 허용된 프로젝트와 용도를 확인한다. 운영 후보 코드에는 테스트용 응답이나 임시 거래를 넣지 않았다. 미구현 쓰기, 목록 조회, 다른 경로는 최종 체인에서 차단한다. 인증 통과만으로 회원·거래·이벤트 접근이 허용되지 않는다.
+**기본 실행은 조회 핸들러를 열지 않는다.** 정적 매핑 시험에서는 올바른 인증도 MVC 도달 후 404를 받는다. 2026-12-27부터 [전용 DB 모드](v1-database.md)는 DB 등록부와 단건 조회 두 개를 활성화한다. 정적 클라이언트 매핑과 동시에 사용할 수 없다. 미구현 쓰기, 목록 조회, 다른 경로는 최종 체인에서 차단한다. 인증 통과만으로 회원·거래·이벤트 접근이 허용되지 않는다.
 
 로컬 127.0.0.1의 mock과 toss-test에 한해 기존 HTML·정적 파일과 API 6개를 메서드별로 허용한다. 이 경로는 v1 토큰으로 권한이 확장되지 않는다. 기존 로컬 POST 네 개는 세션을 사용하지 않는다. Origin이나 Sec-Fetch-Site가 다른 출처를 가리키면 CSRF 예외가 적용되지 않는다. 두 헤더가 없는 로컬 도구 호출은 계속 허용하므로 로컬 전용 바인딩을 유지한다. [Swagger UI](mock-swagger.md)의 활성화 판단은 기존 MockDocsInitializer가 담당한다. 문서 경로는 해당 설정이 켜졌을 때 GET만 연다.
 
@@ -63,6 +63,6 @@ node --test src/test/js/toss.test.mjs src/test/js/recovery.test.mjs
 
 ## 후속 검증
 
-설정 기반 클라이언트 연결을 [DB 등록부](../../jjs-platform-docs/architecture/payment-db-v1/README.md)와 연결하고 프로젝트 정지, 권한 회수, 회원·거래 소유권을 검사한다. 프로필 혼용 방지와 인증 설정 검사를 전용 v1 마이그레이션 전에 완료해야 한다. 쓰기 권한, 실거래 처리, 인증 서버 장기 장애와 키 교체, 발급자별 운영 신뢰 목록, 부하·대기열 상한과 독립 검토는 남아 있다. 현재 NimbusJwtDecoder가 제한 시간을 지정하는 데 사용하는 RestOperations 구현인 RestTemplate에는 제거 예정 경고가 있어 Spring 업그레이드 시 교체 경로를 재검토한다.
+실제 프로젝트 회원·주문 원장 연동, 쓰기 권한, 실거래 처리, 인증 서버 장기 장애와 키 교체, 발급자별 운영 신뢰 목록, 부하·대기열 상한과 독립 검토는 남아 있다. 현재 NimbusJwtDecoder가 제한 시간을 지정하는 데 사용하는 RestOperations 구현인 RestTemplate에는 제거 예정 경고가 있어 Spring 업그레이드 시 교체 경로를 재검토한다.
 
 [Spring JWT 검증](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html) · [다중 필터 체인](https://docs.spring.io/spring-security/reference/servlet/configuration/java.html) · [CSRF 설정](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html) · [Keycloak 엔드포인트](https://www.keycloak.org/securing-apps/oidc-layers)

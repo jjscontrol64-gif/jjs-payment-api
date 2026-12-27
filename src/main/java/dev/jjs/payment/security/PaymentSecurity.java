@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.util.Collections;
 import java.util.Map;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
@@ -35,11 +36,11 @@ class PaymentSecurity {
 
     @Bean
     @Order(1)
-    SecurityFilterChain reads(HttpSecurity http, Environment env, JsonMapper json) {
+    SecurityFilterChain reads(HttpSecurity http, Environment env, JsonMapper json, ObjectProvider<PaymentRegistry> registry) {
         var paths = PathPatternRequestMatcher.withDefaults();
         var payments = paths.matcher(HttpMethod.GET, DETAIL);
         var events = paths.matcher(HttpMethod.GET, EVENT);
-        var manager = PaymentAuthentication.from(env);
+        var manager = PaymentAuthentication.from(env, registry.getIfAvailable());
         var bearer = new DefaultBearerTokenResolver();
         var converter = new BearerTokenAuthenticationConverter();
         converter.setBearerTokenResolver(request -> {

@@ -1,0 +1,61 @@
+package dev.jjs.payment.v1;
+
+import java.util.Arrays;
+import org.flywaydb.core.Flyway;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.context.properties.bind.Bindable;
+import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+
+@Configuration(proxyBeanMethods = false)
+@ConditionalOnProperty(name = "payments.v1.database.enabled", havingValue = "true")
+class V1Database {
+    private static final String PREFIX = "payments.v1.database.";
+
+    // Keep both connections private. Publishing a second DataSource or Flyway bean changes Boot defaults.
+    @Bean
+    V1Store v1Store(Environment env) {
+        String[] profiles = env.getActiveProfiles();
+        if (profiles.length == 0) profiles = env.getDefaultProfiles();
+        String url = env.getRequiredProperty(PREFIX + "url");
+        String issuer = env.getRequiredProperty("payments.v1.security.issuer");
+        if (!Arrays.equals(profiles, new String[]{"mock"}) || !"127.0.0.1".equals(env.getProperty("server.address"))
+                || !url.matches("jdbc:postgresql://127[.]0[.]0[.]1:[0-9]{1,5}/jjs_payment_v1")
+                || !env.getProperty("payments.v1.security.enabled", Boolean.class, false)
+                || env.getRequiredProperty("payments.v1.security.secret").isBlank()
+                || !issuer.matches("(https://[A-Za-z0-9.-]+|http://127[.]0[.]0[.]1)(:[0-9]{1,5})?/realms/[A-Za-z0-9_-]+")
+                || Binder.get(env).bind("payments.v1.security.clients", Bindable.mapOf(String.class, Object.class)).isBound()) {
+            throw new IllegalStateException("Expected isolated v1 database with DB-backed authentication on local mock");
+        }
+        var owner = source(url, "jjs_v1_owner", env.getRequiredProperty(PREFIX + "owner-password"));
+        var reader = source(url, "jjs_v1_reader", env.getRequiredProperty(PREFIX + "reader-password"));
+        Flyway.configure().dataSource(owner).defaultSchema("payment_v1").schemas("payment_v1")
+                .locations("classpath:db/payment-v1").cleanDisabled(true).load().migrate();
+        return new V1Store(JdbcClient.create(reader));
+    }
+
+    private static DriverManagerDataSource source(String url, String user, String password) {
+        if (password.isBlank()) throw new IllegalStateException("Missing v1 database credential");
+        var source = new DriverManagerDataSource(url, user, password);
+        var props = new java.util.Properties();
+        props.setProperty("connectTimeout", "3");
+        props.setProperty("socketTimeout", "10");
+        source.setConnectionProperties(props);
+        boolean matched = JdbcClient.create(source).sql("""
+                SELECT current_database()='jjs_payment_v1' AND current_user=? AND session_user=?
+                    AND NOT rolsuper AND NOT rolcreaterole AND NOT rolcreatedb
+                    AND NOT rolreplication AND NOT rolbypassrls
+                    AND pg_get_userbyid((SELECT datdba FROM pg_database WHERE datname=current_database()))='jjs_v1_owner'
+                    AND NOT pg_has_role('jjs_v1_reader','jjs_v1_owner','MEMBER')
+                    AND NOT pg_has_role('jjs_v1_reader','pg_write_all_data','MEMBER')
+                    AND NOT pg_has_role('jjs_v1_reader','pg_read_all_data','MEMBER')
+                FROM pg_roles WHERE rolname=current_user
+                """).params(user, user).query(Boolean.class).single();
+        if (!matched) throw new IllegalStateException("Unexpected v1 database or account");
+        return source;
+    }
+}
