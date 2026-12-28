@@ -1,3 +1,5 @@
+> **2026-12-28 이후의 상태와 다음 작업은 [플랫폼 인수인계](../../jjs-platform-docs/development/handoff.md)를 먼저 읽는다.** 아래는 이전 작업 기록이다.
+>
 > 2026-12-25 저장소 이전. 현재 결제 저장소는 C:\Works\backend\jjs-platform\jjs-payment-api다. 공통 문서의 이전 전 기준 커밋은 ab94922다. [플랫폼 구성 결정](../../jjs-platform-docs/decisions/0001-polyrepo.md)
 
 # 2026-12-25 · 공통 결제 서비스 인수인계
