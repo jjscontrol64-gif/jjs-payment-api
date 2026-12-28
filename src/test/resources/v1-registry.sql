@@ -16,6 +16,6 @@ SELECT client_id,project_id,issuer,purpose,
 FROM clients;
 INSERT INTO client_scopes
 SELECT client_id,project_id,issuer,purpose,scope FROM clients
-CROSS JOIN (VALUES ('payments:create'),('payments:confirm'),('payments:reconcile')) AS w(scope) WHERE purpose='CUSTOMER';
+CROSS JOIN (VALUES ('payments:create'),('payments:confirm'),('payments:cancel'),('payments:reconcile')) AS w(scope) WHERE purpose='CUSTOMER';
 INSERT INTO merchant_accounts SELECT gen_random_uuid(),'MOCK',project_id,'vault-ref' FROM projects;
 INSERT INTO project_merchants SELECT account_ref,merchant_id,true FROM merchant_accounts;

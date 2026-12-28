@@ -137,7 +137,7 @@ final class PaymentAuthentication implements AuthenticationManager {
         var scopes = Arrays.asList(scope.split(" "));
         var authorities = new java.util.ArrayList<SimpleGrantedAuthority>();
         var allowed = worker ? List.of("payment-events:read")
-                : List.of("payments:read","payments:create","payments:confirm","payments:reconcile");
+                : List.of("payments:read","payments:create","payments:confirm","payments:cancel","payments:reconcile");
         if (!worker || jwt.getSubject().equals(registration.workerSubject())) {
             for (String item : allowed) {
                 if (registration.scopes().contains(item) && scopes.contains(item))
@@ -147,7 +147,8 @@ final class PaymentAuthentication implements AuthenticationManager {
         if (authorities.isEmpty()) throw forbidden();
 
         var caller = new PaymentCaller(registration.project(), issuer, jwt.getClaim("azp"),
-                jwt.getSubject(), registration.purpose());
+                jwt.getSubject(), registration.purpose(),
+                jwt.getClaim("auth_time") instanceof Long login ? Instant.ofEpochSecond(login) : null);
         return UsernamePasswordAuthenticationToken.authenticated(caller, null,
                 authorities);
     }

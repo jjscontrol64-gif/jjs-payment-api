@@ -39,13 +39,16 @@ class PaymentSecurity {
     SecurityFilterChain reads(HttpSecurity http, Environment env, JsonMapper json, ObjectProvider<PaymentRegistry> registry) {
         var paths = PathPatternRequestMatcher.withDefaults();
         var payments = paths.matcher(HttpMethod.GET, DETAIL);
-        var events = paths.matcher(HttpMethod.GET, EVENT);
+        var events = new OrRequestMatcher(paths.matcher(HttpMethod.GET, EVENT),
+                paths.matcher(HttpMethod.GET, DETAIL + "/events/{sequence}"));
         RequestMatcher create = env.getProperty("payments.v1.creation.enabled", Boolean.class, false)
                 ? paths.matcher(HttpMethod.POST, "/v1/payments") : request -> false;
         boolean approval = env.getProperty("payments.v1.approval.enabled", Boolean.class, false);
         RequestMatcher confirm = approval ? new OrRequestMatcher(paths.matcher(HttpMethod.POST, DETAIL+"/attempts"),
                 paths.matcher(HttpMethod.POST, DETAIL+"/confirm")) : request -> false;
         RequestMatcher reconcile = approval ? paths.matcher(HttpMethod.POST, DETAIL+"/reconcile") : request -> false;
+        RequestMatcher cancel = env.getProperty("payments.v1.cancellation.enabled", Boolean.class, false)
+                ? paths.matcher(HttpMethod.POST, DETAIL+"/cancel") : request -> false;
         var manager = PaymentAuthentication.from(env, registry.getIfAvailable());
         var bearer = new DefaultBearerTokenResolver();
         var converter = new BearerTokenAuthenticationConverter();
@@ -68,11 +71,12 @@ class PaymentSecurity {
             }
         });
         return stateless(http)
-                .securityMatcher(new OrRequestMatcher(payments, events, create, confirm, reconcile))
-                .csrf(csrf -> csrf.ignoringRequestMatchers(create, confirm, reconcile))
+                .securityMatcher(new OrRequestMatcher(payments, events, create, confirm, cancel, reconcile))
+                .csrf(csrf -> csrf.ignoringRequestMatchers(create, confirm, cancel, reconcile))
                 .authorizeHttpRequests(rules -> rules
                         .requestMatchers(create).hasAuthority("payments:create")
                         .requestMatchers(confirm).hasAuthority("payments:confirm")
+                        .requestMatchers(cancel).hasAuthority("payments:cancel")
                         .requestMatchers(reconcile).hasAuthority("payments:reconcile")
                         .requestMatchers(payments).hasAuthority("payments:read")
                         .requestMatchers(events).hasAuthority("payment-events:read")

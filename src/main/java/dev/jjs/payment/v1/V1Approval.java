@@ -84,7 +84,7 @@ class V1Approval {
             requireMock(checked);
             var claimed = store.claim(caller,checked,input,traceId);
             // The claim is committed. This is the only PG write, and the caller of guarded never repeats it.
-            return () -> settle(caller,CONFIRM,claimed,traceId,() -> gateway.confirm(new PaymentGateway.Approval(
+            return () -> settle(store,caller,CONFIRM,claimed,traceId,() -> gateway.confirm(new PaymentGateway.Approval(
                     claimed.command(),claimed.pgOrder(),claimed.paymentKey(),claimed.amount())));
         });
     }
@@ -97,12 +97,12 @@ class V1Approval {
         return guarded(traceId,() -> {
             var checked = store.inspect(caller,payment,RECONCILE,null);
             var now = checked.target().row().snapshot();
-            boolean pending = "PENDING".equals(now.outcome()) && "CONFIRM".equals(now.operation());
+            boolean pending = "PENDING".equals(now.outcome());
             authorize(caller,payment,RECONCILE,null,checked,pending ? "RECONCILE" : "REPLAY");
             if (!pending) throw new ApprovalStore.Conflict("STATE_CONFLICT");
             requireMock(checked);
             var unresolved = store.recover(caller,checked.target(),staleAfter);
-            return () -> settle(caller,RECONCILE,unresolved,traceId,
+            return () -> settle(store,caller,RECONCILE,unresolved,traceId,
                     () -> gateway.lookup(unresolved.paymentKey(),unresolved.command()));
         });
     }
@@ -110,12 +110,13 @@ class V1Approval {
     private static class AmountMismatch extends RuntimeException {}
     private static class Refused extends RuntimeException {}
     private static class Unavailable extends RuntimeException {}
+    static class Reauthenticate extends RuntimeException {}
 
     /**
      * Repeats authorization and local claims after a lost race, up to three times.
      * The returned step runs once, outside the retry, because it may contact the PG.
      */
-    private static ResponseEntity<?> guarded(UUID trace, Supplier<Supplier<ResponseEntity<?>>> prepare) {
+    static ResponseEntity<?> guarded(UUID trace, Supplier<Supplier<ResponseEntity<?>>> prepare) {
         try {
             for (int round=0; round<3; round++) {
                 Supplier<ResponseEntity<?>> step;
@@ -130,6 +131,8 @@ class V1Approval {
             return error(404,"NOT_FOUND",trace);
         } catch (Refused inactive) {
             return error(403,"FORBIDDEN",trace);
+        } catch (Reauthenticate stale) {
+            return error(403,"REAUTHENTICATION_REQUIRED",trace);
         } catch (AmountMismatch mismatch) {
             return error(400,"AMOUNT_MISMATCH",trace);
         } catch (ApprovalStore.Conflict conflict) {
@@ -142,7 +145,12 @@ class V1Approval {
 
     private void authorize(PaymentCaller caller, UUID id, String scope, ApprovalStore.Confirm input,
                            ApprovalStore.Candidate checked, String action) {
-        var decision = orders.verify(caller,checked.target().row(),action);
+        authorize(orders,caller,checked,action,null,() -> store.inspect(caller,id,scope,input));
+    }
+
+    static void authorize(OrderReadVerifier orders, PaymentCaller caller, ApprovalStore.Candidate checked, String action,
+                          UUID intent, Supplier<ApprovalStore.Candidate> again) {
+        var decision = orders.verify(caller,checked.target().row(),action,intent);
         switch (decision) {
             case ALLOW -> {}
             case MISSING -> throw new ApprovalStore.Missing();
@@ -151,17 +159,20 @@ class V1Approval {
             case AMOUNT_MISMATCH -> throw new AmountMismatch();
             case STATE_CONFLICT, RESERVATION_CONFLICT -> {
                 // The same request may have won meanwhile. Start over and return its result instead.
-                if (!checked.equals(store.inspect(caller,id,scope,input))) throw new ApprovalStore.Changed();
+                if (!checked.equals(again.get())) throw new ApprovalStore.Changed();
                 throw new ApprovalStore.Conflict(decision.name());
             }
         }
     }
 
-    private ResponseEntity<?> settle(PaymentCaller caller, String scope, ApprovalStore.Operation op, UUID trace,
-                                     Supplier<PaymentGateway.Result> call) {
+    static ResponseEntity<?> settle(ApprovalStore store, PaymentCaller caller, String scope, ApprovalStore.Operation op,
+                                    UUID trace, Supplier<PaymentGateway.Result> call) {
         Verdict verdict;
         try {
-            verdict = PaymentGateway.judgeApproval(call.get(),op.pgOrder(),op.paymentKey(),op.amount());
+            var reply = call.get();
+            verdict = op.action().equals("CANCEL")
+                    ? PaymentGateway.judgeCancellation(reply,op.pgOrder(),op.paymentKey(),op.amount())
+                    : PaymentGateway.judgeApproval(reply,op.pgOrder(),op.paymentKey(),op.amount());
         } catch (PaymentGateway.Uncertain uncertain) {
             verdict = new Verdict("UNKNOWN",uncertain.issue.name());
         } catch (RuntimeException failure) {
@@ -174,11 +185,11 @@ class V1Approval {
     private static boolean ready(ApprovalStore.Candidate checked) { return "READY".equals(checked.target().status()); }
 
     // The only connected gateway is the local mock. Never send another merchant's payment through it.
-    private static void requireMock(ApprovalStore.Candidate checked) {
+    static void requireMock(ApprovalStore.Candidate checked) {
         if (!"MOCK".equals(checked.target().provider())) throw new Unavailable();
     }
 
-    private static ResponseEntity<?> answer(V1Store.Snapshot result) {
+    static ResponseEntity<?> answer(V1Store.Snapshot result) {
         return "PENDING".equals(result.outcome()) ? ResponseEntity.accepted().header("Retry-After","5").body(result)
                 : ResponseEntity.ok(result);
     }
@@ -191,7 +202,7 @@ class V1Approval {
         }
     }
 
-    private static ResponseEntity<?> error(int status, String code, UUID trace) {
+    static ResponseEntity<?> error(int status, String code, UUID trace) {
         return ResponseEntity.status(status).body(new V1Reads.Error(code,"Payment request failed",trace));
     }
 

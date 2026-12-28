@@ -55,6 +55,33 @@ class V1Database {
                 env.getRequiredProperty("payments.v1.approval.key-secret"));
     }
 
+    @Bean
+    @ConditionalOnProperty(name="payments.v1.cancellation.enabled", havingValue="true")
+    CancellationStore cancellationStore(Environment env, V1Store migrated) {
+        // Without reconcile an unresolved cancellation could never be settled.
+        if (!env.getProperty("payments.v1.approval.enabled",Boolean.class,false))
+            throw new IllegalStateException("Cancellation requires approval and lookup recovery");
+        var writer = source(env.getRequiredProperty(PREFIX+"url"),"jjs_v1_canceler",
+                env.getRequiredProperty(PREFIX+"canceler-password"));
+        return new CancellationStore(writer,env.getRequiredProperty("payments.v1.approval.digest-secret"),
+                env.getRequiredProperty("payments.v1.approval.key-secret"));
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnProperty(name="payments.v1.delivery.enabled", havingValue="true")
+    @org.springframework.scheduling.annotation.EnableScheduling
+    static class DeliveryConfiguration {
+        @Bean
+        ResultDelivery resultDelivery(Environment env, V1Store migrated) {
+            var writer = source(env.getRequiredProperty(PREFIX+"url"),"jjs_v1_deliverer",
+                    env.getRequiredProperty(PREFIX+"deliverer-password"));
+            var targets = Binder.get(env).bind("payments.v1.delivery.targets",
+                    Bindable.mapOf(String.class,OrderReadVerifier.Target.class)).get();
+            return new ResultDelivery(JdbcClient.create(writer),env.getRequiredProperty("payments.v1.security.issuer"),
+                    targets,OrderReadVerifier.client());
+        }
+    }
+
     private static DriverManagerDataSource source(String url, String user, String password) {
         if (password.isBlank()) throw new IllegalStateException("Missing v1 database credential");
         var source = new DriverManagerDataSource(url, user, password);

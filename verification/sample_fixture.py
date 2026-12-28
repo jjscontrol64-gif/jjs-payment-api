@@ -5,6 +5,7 @@ from pathlib import Path
 import secrets
 import subprocess
 import time
+from uuid import UUID
 from types import SimpleNamespace
 
 import psycopg
@@ -30,7 +31,7 @@ def random_key():
 
 def prepare(stack, folder, values, issuer, origins):
     jar, = [p for p in (REPO/"build/libs").glob("*.jar") if not p.name.endswith("-plain.jar")]
-    credentials = {name:secrets.token_urlsafe(36) for name in ("jjs_mock","jjs_v1_owner","jjs_v1_reader","jjs_v1_creator","jjs_v1_approver")}
+    credentials = {name:secrets.token_urlsafe(36) for name in ("jjs_mock","jjs_v1_owner","jjs_v1_reader","jjs_v1_creator","jjs_v1_approver","jjs_v1_canceler","jjs_v1_deliverer")}
 
     def connect(role, dbname):
         password = values["db"] if role=="local_admin" else credentials[role]
@@ -49,7 +50,14 @@ def prepare(stack, folder, values, issuer, origins):
         "payments.v1.security":dict(enabled=True,issuer=issuer),
         "payments.v1.database":{"enabled":True,"url":f"jdbc:postgresql://127.0.0.1:{DB_PORT}/jjs_payment_v1",
             "owner-password":credentials["jjs_v1_owner"],"reader-password":credentials["jjs_v1_reader"],
-            "creator-password":credentials["jjs_v1_creator"],"approver-password":credentials["jjs_v1_approver"]},
+            "creator-password":credentials["jjs_v1_creator"],"approver-password":credentials["jjs_v1_approver"],
+            "canceler-password":credentials["jjs_v1_canceler"],
+            "deliverer-password":credentials["jjs_v1_deliverer"]},
+        "payments.v1.cancellation":{"enabled":True},
+        "payments.v1.delivery":{"enabled":True,"targets":{
+            "["+name.upper()+"]":dict(url=origin+"/internal/v1/payment-events",client="payment-to-"+name,
+                audience=name+"-events",credentialRef=name+"-delivery",secret=values["payment-to-"+name])
+            for name,origin in origins.items()}},
         "payments.v1.creation":{"enabled":True,"digest-secret":random_key()},
         "payments.v1.approval":{"enabled":True,"digest-secret":random_key(),"key-secret":random_key()},
         "server.ssl":{"certificate":(folder/"lab.pem").as_uri(),"certificate-private-key":(folder/"private.pem").as_uri()},
@@ -68,14 +76,16 @@ def prepare(stack, folder, values, issuer, origins):
         while running:
             stop(running.pop())
 
-    def launch(lose_reply=False):
+    def launch(lose_reply=False, lose_cancel=False, max_auth_age="5m"):
         """Losing the reply still leaves the mock PG's own decision recorded."""
         halt()
         proc = subprocess.Popen(["java","-XX:TieredStopAtLevel=1", "-XX:ActiveProcessorCount=2",
                                  "-Djavax.net.ssl.trustStore="+str(folder/"trust.p12"),
                                  "-jar",str(jar),"--spring.profiles.active=mock","--server.port=18086",
                                  "--server.address=127.0.0.1",
-                                 "--payments.mock.lose-confirm-response="+str(lose_reply).lower()],env=env,cwd=folder,
+                                 "--payments.mock.lose-confirm-response="+str(lose_reply).lower(),
+                                 "--payments.mock.lose-cancel-response="+str(lose_cancel).lower(),
+                                 "--payments.v1.cancellation.max-auth-age="+max_auth_age],env=env,cwd=folder,
                                 stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         running.append(proc)
         for _ in range(150):
@@ -95,10 +105,31 @@ def prepare(stack, folder, values, issuer, origins):
     fixture = fixture.replace("https://id.invalid/realms/test",issuer)
     fixture = fixture.replace("lower(project_id) || suffix",
         "CASE WHEN kind='ORDER_CHECK' THEN 'payment-check-' || lower(project_id) ELSE lower(project_id) || suffix END")
+    worker_subjects = "CASE project_id " + " ".join(
+        f"WHEN '{name.upper()}' THEN '{UUID(values[name+'-worker-sub'])}'" for name in ("game","shop")) + " END"
+    fixture = fixture.replace("lower(project_id) || '-machine'",worker_subjects)
     with db.transaction():
         db.execute(fixture)
+        db.execute("""INSERT INTO clients(client_id,project_id,issuer,azp,purpose,audience,enabled,credential_ref)
+                      SELECT gen_random_uuid(),project_id,issuer,'payment-to-'||lower(project_id),'DELIVERY',
+                             lower(project_id)||'-events',true,lower(project_id)||'-delivery'
+                      FROM clients WHERE purpose='WORKER'""")
+        db.execute("""INSERT INTO client_scopes SELECT client_id,project_id,issuer,purpose,'payment-events:deliver'
+                      FROM clients WHERE purpose='DELIVERY'""")
     for name,url in urls.items():
         db.execute("UPDATE projects SET verify_url=%s,revision=revision+1 WHERE project_id=%s",(url,name.upper()))
+    def enable_delivery():
+        with db.transaction():
+            for name,origin in origins.items():
+                db.execute("""UPDATE projects SET delivery_url=%s,delivery_enabled=true,
+                           revision=revision+1 WHERE project_id=%s""",
+                           (origin+"/internal/v1/payment-events",name.upper()))
+
+    def redeliver(event):
+        command = (REPO/"verification/redeliver.sql").read_text(encoding="utf-8")
+        command = command.replace(":'event_id'", "%s")
+        return db.execute(command,(UUID(event),)).fetchall()
+
     mock = connect("jjs_mock","jjs_payment_mock")
 
     def totals():
@@ -111,5 +142,14 @@ def prepare(stack, folder, values, issuer, origins):
         return tuple(mock.execute("""SELECT count(*) FILTER (WHERE operation='CONFIRM'),
             count(*) FILTER (WHERE operation='LOOKUP'),(SELECT count(*) FROM mock_pg.approvals)
             FROM mock_pg.requests""").fetchone())
+
+    def cancels():
+        """Cancellation calls the mock PG received and the full cancellations it carried out."""
+        return tuple(mock.execute("""SELECT count(*) FILTER (WHERE operation='CANCEL'),
+            (SELECT count(*) FROM mock_pg.cancellations WHERE status='DONE') FROM mock_pg.requests""").fetchone())
+
+    def refuse_cancel():
+        """The PG will refuse to cancel every payment approved so far."""
+        mock.execute("UPDATE mock_pg.approvals SET reject_cancel=true WHERE status='DONE'")
     check(totals()==[0,0,0,0,0],"no prepared payments")
-    return totals,db,SimpleNamespace(launch=launch,halt=halt,pg=pg)
+    return totals,db,SimpleNamespace(launch=launch,halt=halt,pg=pg,cancels=cancels,refuse_cancel=refuse_cancel,redeliver=redeliver,enable_delivery=enable_delivery)

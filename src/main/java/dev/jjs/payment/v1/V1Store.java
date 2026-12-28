@@ -1,5 +1,6 @@
 package dev.jjs.payment.v1;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import dev.jjs.payment.security.PaymentCaller;
 import dev.jjs.payment.security.PaymentRegistry;
 import java.time.Instant;
@@ -27,7 +28,7 @@ public final class V1Store implements PaymentRegistry {
                 WHERE p.enabled AND c.enabled AND c.issuer=:issuer AND c.azp=:client
                   AND c.audience='payment-api'
                   AND ((c.purpose='CUSTOMER' AND s.scope IN ('payments:read','payments:create',
-                                                           'payments:confirm','payments:reconcile'))
+                                                           'payments:confirm','payments:cancel','payments:reconcile'))
                     OR (c.purpose='WORKER' AND s.scope='payment-events:read'))
             )
             """;
@@ -92,20 +93,28 @@ public final class V1Store implements PaymentRegistry {
     }
 
     record Event(UUID eventId, int schemaVersion, String projectId, UUID paymentId, String externalOrderId,
-                 String eventType, long sequence, long amount, String currency, Instant occurredAt) {}
+                 String eventType, long sequence, long amount, String currency, Instant occurredAt,
+                 // Absent from approval events, whose published shape must not change.
+                 @JsonInclude(JsonInclude.Include.NON_NULL) UUID cancelIntentId) {}
 
     Optional<Event> event(PaymentCaller caller, UUID id) {
+        return event(caller,id,0);
+    }
+
+    Optional<Event> event(PaymentCaller caller, UUID id, long sequence) {
         if (caller.purpose()!=PaymentCaller.Purpose.WORKER) return Optional.empty();
         return read(ACCESS + """
                 SELECT e.schema_version,e.payment_id,p.external_order_id,e.event_type,e.sequence,
-                       p.amount,p.currency,e.occurred_at
+                       p.amount,p.currency,e.occurred_at,e.event_id,b.cancel_intent
                 FROM access a
                 JOIN payment_v1.result_outbox e ON e.project_id=a.project_id
                 JOIN payment_v1.payments p ON (p.project_id,p.payment_id)=(e.project_id,e.payment_id)
-                WHERE a.purpose='WORKER' AND a.project_id=:project AND a.worker_subject=:subject AND e.event_id=:id
-                """, caller, id).query((rs,n) -> new Event(id,rs.getInt(1),caller.project(),rs.getObject(2,UUID.class),
+                JOIN payment_v1.commands b ON (b.project_id,b.payment_id,b.command_id)=(e.project_id,e.payment_id,e.command_id)
+                WHERE a.purpose='WORKER' AND a.project_id=:project AND a.worker_subject=:subject AND ((:seq=0 AND e.event_id=:id) OR (e.payment_id=:id AND e.sequence=:seq))
+                """, caller, id).param("seq",sequence).query((rs,n) -> new Event(rs.getObject(9,UUID.class),rs.getInt(1),caller.project(),rs.getObject(2,UUID.class),
                         rs.getString(3),rs.getString(4),rs.getLong(5),rs.getLong(6),rs.getString(7),
-                        rs.getObject(8, OffsetDateTime.class).toInstant())).optional();
+                        rs.getObject(8, OffsetDateTime.class).toInstant(),
+                        rs.getObject(10,UUID.class))).optional();
     }
 
     private JdbcClient.StatementSpec read(String sql, PaymentCaller caller, UUID id) {

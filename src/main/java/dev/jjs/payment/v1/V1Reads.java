@@ -54,6 +54,16 @@ class V1Reads {
         return event.isPresent() ? ResponseEntity.ok(event.get()) : missing(traceId);
     }
 
+    @GetMapping("/v1/payments/{id}/events/{sequence}")
+    ResponseEntity<?> bySequence(@AuthenticationPrincipal PaymentCaller caller, @PathVariable String id,
+                                 @PathVariable String sequence, @RequestAttribute UUID traceId) {
+        UUID payment = parse(id);
+        if (payment==null || !sequence.matches("[1-9][0-9]{0,15}") || Long.parseLong(sequence)>9007199254740991L)
+            return invalid(traceId);
+        var event = store.event(caller,payment,Long.parseLong(sequence));
+        return event.isPresent() ? ResponseEntity.ok(event.get()) : missing(traceId);
+    }
+
     static UUID parse(String text) {
         try {
             UUID id = UUID.fromString(text);

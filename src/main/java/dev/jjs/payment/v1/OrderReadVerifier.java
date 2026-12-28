@@ -46,7 +46,7 @@ class OrderReadVerifier {
         this.http = http;
     }
 
-    private static RestClient client() {
+    static RestClient client() {
         var transport = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3))
                 .followRedirects(HttpClient.Redirect.NEVER).build();
         var factory = new JdkClientHttpRequestFactory(transport);
@@ -59,6 +59,11 @@ class OrderReadVerifier {
     }
 
     Decision verify(PaymentCaller caller, V1Store.Owned row, String action) {
+        return verify(caller,row,action,null);
+    }
+
+    /** Only a new cancellation names the project's hold. */
+    Decision verify(PaymentCaller caller, V1Store.Owned row, String action, UUID cancelIntent) {
         Target target = targets.get(caller.project());
         if (target == null || target.secret()==null || target.secret().isBlank()
                 || !caller.issuer().startsWith("https://") || row.checker().client()==null
@@ -75,6 +80,7 @@ class OrderReadVerifier {
             binding.put("verificationId",UUID.randomUUID().toString());
             binding.put("action",action);
             if (!action.equals("CREATE")) binding.put("paymentId",p.paymentId().toString());
+            if (cancelIntent!=null) binding.put("cancelIntentId",cancelIntent.toString());
             binding.put("externalOrderId",p.externalOrderId());
             binding.put("reservationVersion",row.reservation());
             binding.put("amount",p.amount());
@@ -129,9 +135,13 @@ class OrderReadVerifier {
     }
 
     private String token(String issuer, Target target) {
+        return token(http,issuer,target,"orders:verify");
+    }
+
+    static String token(RestClient http, String issuer, Target target, String scope) {
         var form = new LinkedMultiValueMap<String,String>();
         form.add("grant_type","client_credentials");
-        form.add("scope","orders:verify");
+        form.add("scope",scope);
         return http.post().uri(URI.create(issuer + "/protocol/openid-connect/token"))
                 .headers(h -> h.setBasicAuth(target.client(),target.secret()))
                 .contentType(MediaType.APPLICATION_FORM_URLENCODED).body(form).exchange((req,res) -> {

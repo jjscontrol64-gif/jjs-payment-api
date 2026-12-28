@@ -33,6 +33,25 @@ public interface PaymentGateway {
         };
     }
 
+    /** An approval that is still intact proves nothing about a cancellation. Only its own refusal does. */
+    static Verdict judgeCancellation(Result result, String orderId, String paymentKey, long amount) {
+        if (result == null || result.status() == null) return new Verdict("UNKNOWN", "PG_INVALID_RESPONSE");
+        if (!orderId.equals(result.orderId()) || !paymentKey.equals(result.paymentKey())
+                || amount != result.totalAmount() || !"KRW".equals(result.currency())) {
+            return new Verdict("UNKNOWN", "PG_MISMATCH");
+        }
+        boolean full = Long.valueOf(amount).equals(result.cancelAmount());
+        if ("CANCELED".equals(result.status()) && Long.valueOf(0).equals(result.balanceAmount())
+                && full && "DONE".equals(result.cancelStatus())) return new Verdict("CANCELED", "CANCELED");
+        if ("DONE".equals(result.status()) && Long.valueOf(amount).equals(result.balanceAmount())) {
+            if (full && "REJECTED".equals(result.cancelStatus())) return new Verdict("PAID", "CANCEL_REJECTED");
+            if (result.cancelStatus() == null && result.cancelAmount() == null) {
+                return new Verdict("UNKNOWN", "CANCEL_PENDING");
+            }
+        }
+        return new Verdict("UNKNOWN", "PG_INVALID_CANCEL");
+    }
+
     default int reasonLimit() { return 200; }
 
     enum Issue { RESPONSE_LOST, NOT_FOUND, UNAVAILABLE, PG_INVALID_RESPONSE, PG_AUTH, PG_PENDING,
