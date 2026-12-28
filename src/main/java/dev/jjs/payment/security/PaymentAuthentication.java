@@ -136,14 +136,13 @@ final class PaymentAuthentication implements AuthenticationManager {
         boolean worker = registration.purpose() == PaymentCaller.Purpose.WORKER;
         var scopes = Arrays.asList(scope.split(" "));
         var authorities = new java.util.ArrayList<SimpleGrantedAuthority>();
-        if (worker) {
-            if (jwt.getSubject().equals(registration.workerSubject()) && scopes.contains("payment-events:read"))
-                authorities.add(new SimpleGrantedAuthority("payment-events:read"));
-        } else if (registration.purpose()==PaymentCaller.Purpose.CUSTOMER) {
-            if (registration.readable() && scopes.contains("payments:read"))
-                authorities.add(new SimpleGrantedAuthority("payments:read"));
-            if (registration.creatable() && scopes.contains("payments:create"))
-                authorities.add(new SimpleGrantedAuthority("payments:create"));
+        var allowed = worker ? List.of("payment-events:read")
+                : List.of("payments:read","payments:create","payments:confirm","payments:reconcile");
+        if (!worker || jwt.getSubject().equals(registration.workerSubject())) {
+            for (String item : allowed) {
+                if (registration.scopes().contains(item) && scopes.contains(item))
+                    authorities.add(new SimpleGrantedAuthority(item));
+            }
         }
         if (authorities.isEmpty()) throw forbidden();
 

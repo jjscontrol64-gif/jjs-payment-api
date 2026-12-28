@@ -1,0 +1,245 @@
+package dev.jjs.payment.v1;
+
+import dev.jjs.payment.PaymentGateway.Verdict;
+import dev.jjs.payment.security.PaymentCaller;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.util.Arrays;
+import java.util.List;
+import java.util.UUID;
+import javax.crypto.spec.SecretKeySpec;
+import javax.sql.DataSource;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+/** Every method is one short transaction. None of them waits for a project or the PG. */
+final class ApprovalStore {
+    private final JdbcClient db;
+    private final V1Store owned;
+    private final TransactionTemplate snapshot;
+    private final TransactionTemplate tx;
+    private final SecretKeySpec digests;
+    private final SecretKeySpec vault;
+
+    ApprovalStore(DataSource source, String digestSecret, String keySecret) {
+        if (digestSecret.equals(keySecret)) throw new IllegalStateException("Separate approval secrets required");
+        db = JdbcClient.create(source);
+        owned = new V1Store(db);
+        var manager = new DataSourceTransactionManager(source);
+        snapshot = new TransactionTemplate(manager);
+        snapshot.setIsolationLevel(TransactionTemplate.ISOLATION_REPEATABLE_READ);
+        tx = new TransactionTemplate(manager);
+        tx.setIsolationLevel(TransactionTemplate.ISOLATION_READ_COMMITTED);
+        tx.setTimeout(8);
+        digests = V1Crypto.key(digestSecret,"HmacSHA256");
+        vault = V1Crypto.key(keySecret,"AES");
+    }
+
+    record Confirm(UUID attempt, String pgOrder, String paymentKey, long amount, UUID key) {
+        @Override public String toString() { return "Confirm[redacted]"; }
+    }
+
+    record Target(V1Store.Owned row, UUID owner, UUID client, String pgOrder, String orderName, String provider,
+                  long version, UUID command) {
+        String status() { return row.snapshot().status(); }
+    }
+
+    /** The command an idempotency key already names, if any. */
+    record Keyed(UUID command, boolean sameRequest) {}
+
+    record Candidate(Target target, Keyed keyed) {}
+
+    record Attempt(UUID paymentId, UUID attemptId, Instant expiresAt, String pgOrderId, String orderName,
+                   long amount, String currency, String publicClientKey) {
+        @Override public String toString() { return "Attempt[redacted]"; }
+    }
+
+    /** A committed claim. It keeps its own identity so the result can be stored without the customer's access. */
+    record Operation(String project, UUID payment, UUID command, long version, String pgOrder, String paymentKey,
+                     long amount) {
+        @Override public String toString() { return "Operation[redacted]"; }
+    }
+
+    static class Missing extends RuntimeException {}
+    static class Changed extends RuntimeException {}
+    static class Conflict extends RuntimeException {
+        final String code;
+        Conflict(String code) { super(code); this.code = code; }
+    }
+
+    Candidate inspect(PaymentCaller caller, UUID id, String scope, Confirm request) {
+        return snapshot.execute(status -> {
+            var target = load(caller,id,scope);
+            return new Candidate(target,request==null ? null : keyed(target,caller,request));
+        });
+    }
+
+    private Target load(PaymentCaller c, UUID id, String scope) {
+        var row = owned.owned(c,id,scope).orElseThrow(Missing::new);
+        return db.sql("""
+                SELECT p.owner_id,p.pg_order_id,p.order_name,p.version,p.current_command_id,m.provider,a.client_id
+                FROM payment_v1.payments p JOIN payment_v1.merchant_accounts m USING(merchant_id)
+                JOIN payment_v1.clients a ON a.project_id=p.project_id AND a.issuer=? AND a.azp=?
+                WHERE p.project_id=? AND p.payment_id=?
+                """).params(c.issuer(),c.client(),c.project(),id).query((r,n) -> new Target(row,
+                        r.getObject("owner_id",UUID.class),r.getObject("client_id",UUID.class),
+                        r.getString("pg_order_id"),r.getString("order_name"),r.getString("provider"),
+                        r.getLong("version"),r.getObject("current_command_id",UUID.class))).single();
+    }
+
+    private Keyed keyed(Target t, PaymentCaller c, Confirm request) {
+        return db.sql("""
+                SELECT command_id,payment_id,request_digest FROM payment_v1.commands
+                WHERE project_id=? AND client_id=? AND owner_id=? AND action='CONFIRM' AND key_digest=?
+                """).params(c.project(),t.client,t.owner,digest("key:"+request.key)).query((r,n) -> new Keyed(
+                        r.getObject("command_id",UUID.class),
+                        paymentId(t).equals(r.getObject("payment_id",UUID.class))
+                            && Arrays.equals(requestDigest(t,request),r.getBytes("request_digest")))).optional().orElse(null);
+    }
+
+    private byte[] digest(String value) { return V1Crypto.digest(digests,value); }
+
+    private byte[] requestDigest(Target t, Confirm r) {
+        // Only the last field can contain the separator.
+        return digest("CONFIRM|"+paymentId(t)+"|"+r.attempt+"|"+r.pgOrder+"|"+r.amount+"|"+r.paymentKey);
+    }
+
+    private static UUID paymentId(Target t) { return t.row.snapshot().paymentId(); }
+
+    // Registration, then payment. Every writer takes locks in this order and compares what the project confirmed.
+    private void hold(PaymentCaller c, String scope, Target checked) {
+        if (!db.sql("SELECT payment_v1.hold_access(?,?,?,?)").params(c.project(),c.issuer(),c.client(),scope)
+                .query(Boolean.class).single()) throw new Missing();
+        db.sql("SELECT 1 FROM payment_v1.payments WHERE project_id=? AND payment_id=? FOR UPDATE")
+                .params(c.project(),paymentId(checked)).query(Integer.class).single();
+        if (!checked.equals(load(c,paymentId(checked),scope))) throw new Changed();
+    }
+
+    Attempt issue(PaymentCaller c, Target checked, Duration ttl) {
+        return tx.execute(status -> {
+            hold(c,"payments:confirm",checked);
+            db.sql("""
+                    UPDATE payment_v1.attempts SET closed_at=statement_timestamp(),
+                        state=CASE WHEN expires_at<=statement_timestamp() THEN 'EXPIRED' ELSE 'REPLACED' END
+                    WHERE project_id=? AND payment_id=? AND state='ISSUED'
+                    """).params(c.project(),paymentId(checked)).update();
+            UUID id = UUID.randomUUID();
+            var expires = db.sql("""
+                    INSERT INTO payment_v1.attempts(attempt_digest,project_id,payment_id,owner_id,issued_at,expires_at)
+                    VALUES (?,?,?,?,statement_timestamp(),statement_timestamp()+make_interval(secs => ?)) RETURNING expires_at
+                    """).params(digest("attempt:"+id),c.project(),paymentId(checked),checked.owner,ttl.toSeconds())
+                    .query(OffsetDateTime.class).single();
+            var p = checked.row.snapshot();
+            return new Attempt(p.paymentId(),id,expires.toInstant(),checked.pgOrder,checked.orderName,p.amount(),
+                    p.currency(),"mock-only");
+        });
+    }
+
+    Operation claim(PaymentCaller c, Candidate checked, Confirm request, UUID trace) {
+        var t = checked.target;
+        UUID id = paymentId(t);
+        return tx.execute(status -> {
+            hold(c,"payments:confirm",t);
+            if (keyed(t,c,request)!=null) throw new Changed();
+            byte[] keyDigest = digest("pg-key:"+request.paymentKey);
+            if (db.sql("SELECT EXISTS(SELECT 1 FROM payment_v1.payments WHERE pg_key_digest=?)").param(keyDigest)
+                    .query(Boolean.class).single()) throw new Conflict("STATE_CONFLICT");
+            UUID command = UUID.randomUUID();
+            byte[] attempt = digest("attempt:"+request.attempt);
+            // An expired attempt is unusable even when nothing has marked it EXPIRED yet.
+            if (db.sql("""
+                    UPDATE payment_v1.attempts SET state='CONSUMED',closed_at=statement_timestamp(),consumed_by=?
+                    WHERE attempt_digest=? AND project_id=? AND payment_id=? AND owner_id=? AND state='ISSUED'
+                      AND statement_timestamp()>=issued_at AND statement_timestamp()<expires_at
+                    """).params(command,attempt,c.project(),id,t.owner).update()!=1) throw new Conflict("ATTEMPT_CONFLICT");
+            db.sql("""
+                    INSERT INTO payment_v1.commands(command_id,project_id,payment_id,owner_id,issuer,client_id,
+                        action,key_digest,request_digest,digest_version,attempt_digest,status)
+                    VALUES (?,?,?,?,?,?,'CONFIRM',?,?,1,?,'CONFIRMING')
+                    """).params(command,c.project(),id,t.owner,c.issuer(),t.client,digest("key:"+request.key),
+                            requestDigest(t,request),attempt).update();
+            String ref = "db:"+UUID.randomUUID();
+            db.sql("INSERT INTO payment_v1.pg_keys(key_ref,project_id,payment_id,sealed) VALUES (?,?,?,?)")
+                    .params(ref,c.project(),id,V1Crypto.seal(vault,request.paymentKey,binding(c.project(),id,ref))).update();
+            db.sql("""
+                    UPDATE payment_v1.payments SET status='CONFIRMING',current_command_id=?,pg_key_ref=?,pg_key_digest=?,
+                        version=version+1,updated_at=clock_timestamp() WHERE project_id=? AND payment_id=?
+                    """).params(command,ref,keyDigest,c.project(),id).update();
+            var op = new Operation(c.project(),id,command,t.version+1,t.pgOrder,request.paymentKey,t.row.snapshot().amount());
+            history(op,op.version,"READY","CONFIRMING","CLAIMED",trace);
+            return op;
+        });
+    }
+
+    private static String binding(String project, UUID payment, String ref) { return project+"|"+payment+"|"+ref; }
+
+    /** Selects an unresolved approval for a read-only PG lookup. It never makes a payment claimable again. */
+    Operation recover(PaymentCaller c, Target checked, Duration staleAfter) {
+        return tx.execute(status -> {
+            hold(c,"payments:reconcile",checked);
+            return db.sql("""
+                    SELECT p.status='UNKNOWN' OR b.started_at<=clock_timestamp()-make_interval(secs => ?) AS due,
+                           p.pg_key_ref,k.sealed
+                    FROM payment_v1.payments p
+                    JOIN payment_v1.commands b ON b.command_id=p.current_command_id AND b.action='CONFIRM'
+                    JOIN payment_v1.pg_keys k ON k.key_ref=p.pg_key_ref AND k.project_id=p.project_id
+                        AND k.payment_id=p.payment_id
+                    WHERE p.project_id=? AND p.payment_id=? AND p.status IN ('CONFIRMING','UNKNOWN')
+                    """).params(staleAfter.toSeconds(),c.project(),paymentId(checked)).query((r,n) -> {
+                        if (!r.getBoolean("due")) throw new Conflict("STATE_CONFLICT");
+                        String key = V1Crypto.open(vault,r.getBytes("sealed"),
+                                binding(c.project(),paymentId(checked),r.getString("pg_key_ref")));
+                        return new Operation(c.project(),paymentId(checked),checked.command,checked.version,
+                                checked.pgOrder,key,checked.row.snapshot().amount());
+                    }).optional().orElseThrow(() -> new Conflict("STATE_CONFLICT"));
+        });
+    }
+
+    /** Stores a PG reply for the same command only. Customer or project suspension does not discard it. */
+    void finish(Operation op, Verdict verdict, UUID trace) {
+        record Row(String status, long version, long sequence) {}
+        tx.executeWithoutResult(status -> {
+            var row = db.sql("""
+                    SELECT status,version,last_sequence AS sequence FROM payment_v1.payments
+                    WHERE project_id=? AND payment_id=? AND current_command_id=? FOR UPDATE
+                    """).params(op.project,op.payment,op.command).query(Row.class).optional().orElse(null);
+            if (row==null || !List.of("CONFIRMING","UNKNOWN").contains(row.status)) return;
+            boolean settled = !verdict.status().equals("UNKNOWN");
+            // A late final reply may settle a newer UNKNOWN. A late unresolved reply adds nothing.
+            if (!settled && row.version!=op.version) return;
+            db.sql("""
+                    UPDATE payment_v1.commands SET status=?,finished_at=CASE WHEN ? THEN clock_timestamp() END
+                    WHERE command_id=?
+                    """).params(verdict.status(),settled,op.command).update();
+            long sequence = row.sequence+(settled ? 1 : 0);
+            db.sql("""
+                    UPDATE payment_v1.payments SET status=?,version=version+1,last_sequence=?,updated_at=clock_timestamp()
+                    WHERE project_id=? AND payment_id=?
+                    """).params(verdict.status(),sequence,op.project,op.payment).update();
+            history(op,row.version+1,row.status,verdict.status(),verdict.code(),trace);
+            if (settled) {
+                db.sql("""
+                        INSERT INTO payment_v1.result_outbox(event_id,project_id,payment_id,command_id,event_type,sequence)
+                        SELECT ?,project_id,payment_id,command_id,event_type,? FROM payment_v1.commands WHERE command_id=?
+                        """).params(UUID.randomUUID(),sequence,op.command).update();
+            }
+        });
+    }
+
+    private void history(Operation op, long version, String before, String after, String code, UUID trace) {
+        db.sql("INSERT INTO payment_v1.payment_history VALUES (?,?,?,?,?,?,?,?,clock_timestamp())")
+                .params(op.project,op.payment,version,op.command,before,after,code,trace).update();
+    }
+
+    /** The result of one command as currently visible to its owner, not whatever the payment did later. */
+    V1Store.Snapshot result(PaymentCaller c, UUID id, String scope, UUID command) {
+        return snapshot.execute(status -> {
+            var p = load(c,id,scope).row.snapshot();
+            String state = db.sql("SELECT status FROM payment_v1.commands WHERE project_id=? AND payment_id=? AND command_id=?")
+                    .params(c.project(),id,command).query(String.class).single();
+            return V1Store.snapshot(id,p.externalOrderId(),p.amount(),state,"CONFIRM");
+        });
+    }
+}

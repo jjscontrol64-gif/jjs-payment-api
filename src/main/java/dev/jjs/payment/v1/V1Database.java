@@ -46,6 +46,15 @@ class V1Database {
         return new CreationStore(writer,env.getRequiredProperty("payments.v1.creation.digest-secret"));
     }
 
+    @Bean
+    @ConditionalOnProperty(name="payments.v1.approval.enabled", havingValue="true")
+    ApprovalStore approvalStore(Environment env, V1Store migrated) {
+        var writer = source(env.getRequiredProperty(PREFIX+"url"),"jjs_v1_approver",
+                env.getRequiredProperty(PREFIX+"approver-password"));
+        return new ApprovalStore(writer,env.getRequiredProperty("payments.v1.approval.digest-secret"),
+                env.getRequiredProperty("payments.v1.approval.key-secret"));
+    }
+
     private static DriverManagerDataSource source(String url, String user, String password) {
         if (password.isBlank()) throw new IllegalStateException("Missing v1 database credential");
         var source = new DriverManagerDataSource(url, user, password);
@@ -61,7 +70,7 @@ class V1Database {
                     AND NOT pg_has_role('jjs_v1_reader','jjs_v1_owner','MEMBER')
                     AND NOT pg_has_role('jjs_v1_reader','pg_write_all_data','MEMBER')
                     AND NOT pg_has_role('jjs_v1_reader','pg_read_all_data','MEMBER')
-                    AND (current_user<>'jjs_v1_creator' OR
+                    AND (current_user IN ('jjs_v1_owner','jjs_v1_reader') OR
                         (NOT pg_has_role(current_user,'jjs_v1_owner','MEMBER')
                          AND NOT pg_has_role(current_user,'pg_write_all_data','MEMBER')
                          AND NOT pg_has_role(current_user,'pg_read_all_data','MEMBER')

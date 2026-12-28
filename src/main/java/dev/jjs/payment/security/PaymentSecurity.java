@@ -42,6 +42,10 @@ class PaymentSecurity {
         var events = paths.matcher(HttpMethod.GET, EVENT);
         RequestMatcher create = env.getProperty("payments.v1.creation.enabled", Boolean.class, false)
                 ? paths.matcher(HttpMethod.POST, "/v1/payments") : request -> false;
+        boolean approval = env.getProperty("payments.v1.approval.enabled", Boolean.class, false);
+        RequestMatcher confirm = approval ? new OrRequestMatcher(paths.matcher(HttpMethod.POST, DETAIL+"/attempts"),
+                paths.matcher(HttpMethod.POST, DETAIL+"/confirm")) : request -> false;
+        RequestMatcher reconcile = approval ? paths.matcher(HttpMethod.POST, DETAIL+"/reconcile") : request -> false;
         var manager = PaymentAuthentication.from(env, registry.getIfAvailable());
         var bearer = new DefaultBearerTokenResolver();
         var converter = new BearerTokenAuthenticationConverter();
@@ -64,10 +68,12 @@ class PaymentSecurity {
             }
         });
         return stateless(http)
-                .securityMatcher(new OrRequestMatcher(payments, events, create))
-                .csrf(csrf -> csrf.ignoringRequestMatchers(create))
+                .securityMatcher(new OrRequestMatcher(payments, events, create, confirm, reconcile))
+                .csrf(csrf -> csrf.ignoringRequestMatchers(create, confirm, reconcile))
                 .authorizeHttpRequests(rules -> rules
                         .requestMatchers(create).hasAuthority("payments:create")
+                        .requestMatchers(confirm).hasAuthority("payments:confirm")
+                        .requestMatchers(reconcile).hasAuthority("payments:reconcile")
                         .requestMatchers(payments).hasAuthority("payments:read")
                         .requestMatchers(events).hasAuthority("payment-events:read")
                         .anyRequest().denyAll())

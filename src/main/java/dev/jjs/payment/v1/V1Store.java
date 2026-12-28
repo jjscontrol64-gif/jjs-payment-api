@@ -6,6 +6,7 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
@@ -25,7 +26,8 @@ public final class V1Store implements PaymentRegistry {
                 JOIN payment_v1.client_scopes s USING (project_id,client_id,issuer,purpose)
                 WHERE p.enabled AND c.enabled AND c.issuer=:issuer AND c.azp=:client
                   AND c.audience='payment-api'
-                  AND ((c.purpose='CUSTOMER' AND s.scope IN ('payments:read','payments:create'))
+                  AND ((c.purpose='CUSTOMER' AND s.scope IN ('payments:read','payments:create',
+                                                           'payments:confirm','payments:reconcile'))
                     OR (c.purpose='WORKER' AND s.scope='payment-events:read'))
             )
             """;
@@ -33,16 +35,29 @@ public final class V1Store implements PaymentRegistry {
     @Override
     public Registration resolve(String issuer, String client) {
         return db.sql(ACCESS + """
-                SELECT project_id,purpose,worker_subject,bool_or(scope<>'payments:create'),
-                       bool_or(scope='payments:create') FROM access GROUP BY project_id,purpose,worker_subject
+                SELECT project_id,purpose,worker_subject,string_agg(scope,' ')
+                FROM access GROUP BY project_id,purpose,worker_subject
                 """)
                 .param("issuer",issuer).param("client",client)
                 .query((rs,n) -> new Registration(rs.getString(1), PaymentCaller.Purpose.valueOf(rs.getString(2)),
-                        rs.getString(3),rs.getBoolean(4),rs.getBoolean(5))).optional().orElse(null);
+                        rs.getString(3),Set.of(rs.getString(4).split(" ")))).optional().orElse(null);
     }
 
     record Snapshot(UUID paymentId, String externalOrderId, long amount, String currency, String status,
                     String operation, String outcome, List<String> allowedActions) {}
+
+    static Snapshot snapshot(UUID id, String order, long amount, String status, String action) {
+        String outcome = switch (status) {
+            case "READY" -> "CREATED";
+            case "CONFIRMING","CANCELING","UNKNOWN" -> "PENDING";
+            case "FAILED" -> "CONFIRM_REJECTED";
+            case "CANCELED" -> "CANCELED";
+            case "PAID" -> action.equals("CANCEL") ? "CANCEL_REJECTED" : "APPROVED";
+            default -> throw new IllegalStateException("Unknown payment state");
+        };
+        return new Snapshot(id,order,amount,"KRW",status,action.equals("CREATE") ? null : action,outcome,List.of());
+    }
+
     record Checker(String url, String client, String audience, String credentialRef) {}
     record Owned(Snapshot snapshot, String member, long reservation, long revision, Checker checker) {}
 
@@ -53,7 +68,7 @@ public final class V1Store implements PaymentRegistry {
     Optional<Owned> owned(PaymentCaller caller, UUID id, String scope) {
         if (caller.purpose()!=PaymentCaller.Purpose.CUSTOMER) return Optional.empty();
         return read(ACCESS + """
-                SELECT p.external_order_id, p.amount, p.currency, p.status, cmd.action, o.member_ref,
+                SELECT p.external_order_id, p.amount, p.status, cmd.action, o.member_ref,
                        p.reservation_version, a.revision, a.verify_url, k.azp, k.audience, k.credential_ref
                 FROM access a
                 JOIN payment_v1.payments p ON p.project_id=a.project_id
@@ -67,18 +82,8 @@ public final class V1Store implements PaymentRegistry {
                 WHERE a.purpose='CUSTOMER' AND a.scope=:scope AND a.project_id=:project AND p.payment_id=:id
                   AND o.issuer=a.issuer AND o.subject=:subject
                 """, caller, id).param("scope",scope).query((rs,n) -> {
-                    String status = rs.getString("status");
-                    String action = rs.getString("action");
-                    String outcome = switch (status) {
-                        case "READY" -> "CREATED";
-                        case "CONFIRMING","CANCELING","UNKNOWN" -> "PENDING";
-                        case "FAILED" -> "CONFIRM_REJECTED";
-                        case "CANCELED" -> "CANCELED";
-                        case "PAID" -> action.equals("CANCEL") ? "CANCEL_REJECTED" : "APPROVED";
-                        default -> throw new IllegalStateException("Unknown payment state");
-                    };
-                    var snapshot = new Snapshot(id,rs.getString("external_order_id"),rs.getLong("amount"),
-                            rs.getString("currency"),status,action.equals("CREATE") ? null : action,outcome,List.of());
+                    var snapshot = snapshot(id,rs.getString("external_order_id"),rs.getLong("amount"),
+                            rs.getString("status"),rs.getString("action"));
                     var checker = new Checker(rs.getString("verify_url"),rs.getString("azp"),
                             rs.getString("audience"),rs.getString("credential_ref"));
                     return new Owned(snapshot,rs.getString("member_ref"),rs.getLong("reservation_version"),

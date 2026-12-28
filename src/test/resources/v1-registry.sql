@@ -15,6 +15,7 @@ SELECT client_id,project_id,issuer,purpose,
        CASE purpose WHEN 'CUSTOMER' THEN 'payments:read' WHEN 'WORKER' THEN 'payment-events:read' ELSE 'orders:verify' END
 FROM clients;
 INSERT INTO client_scopes
-SELECT client_id,project_id,issuer,purpose,'payments:create' FROM clients WHERE purpose='CUSTOMER';
+SELECT client_id,project_id,issuer,purpose,scope FROM clients
+CROSS JOIN (VALUES ('payments:create'),('payments:confirm'),('payments:reconcile')) AS w(scope) WHERE purpose='CUSTOMER';
 INSERT INTO merchant_accounts SELECT gen_random_uuid(),'MOCK',project_id,'vault-ref' FROM projects;
 INSERT INTO project_merchants SELECT account_ref,merchant_id,true FROM merchant_accounts;

@@ -84,19 +84,29 @@ class V1Creation {
     }
 
     private static CreationStore.Order parse(HttpServletRequest request) throws IOException {
-        var keys = Collections.list(request.getHeaders("Idempotency-Key"));
-        if (keys.size()!=1 || request.getContentType()==null
-                || !MediaType.APPLICATION_JSON.includes(MediaType.parseMediaType(request.getContentType())))
-            throw new IllegalArgumentException();
-        UUID key = UUID.fromString(keys.get(0));
-        byte[] bytes = request.getInputStream().readNBytes(8193);
-        if (bytes.length>8192 || bytes.length==0 || !key.toString().equalsIgnoreCase(keys.get(0)))
-            throw new IllegalArgumentException();
-        var body = JSON.readTree(bytes);
-        if (!body.isObject() || body.size()!=5 || !"KRW".equals(body.path("currency").asString()))
-            throw new IllegalArgumentException();
+        UUID key = key(request);
+        var body = json(request);
+        if (body.size()!=5 || !"KRW".equals(body.path("currency").asString())) throw new IllegalArgumentException();
         return new CreationStore.Order(ref(body.path("externalOrderId")),ref(body.path("memberRef")),
                 number(body.path("reservationVersion")),number(body.path("amount")),key);
+    }
+
+    static UUID key(HttpServletRequest request) {
+        var keys = Collections.list(request.getHeaders("Idempotency-Key"));
+        UUID key = keys.size()==1 ? V1Reads.parse(keys.get(0)) : null;
+        if (key==null) throw new IllegalArgumentException();
+        return key;
+    }
+
+    static JsonNode json(HttpServletRequest request) throws IOException {
+        if (request.getContentType()==null
+                || !MediaType.APPLICATION_JSON.includes(MediaType.parseMediaType(request.getContentType())))
+            throw new IllegalArgumentException();
+        byte[] bytes = request.getInputStream().readNBytes(8193);
+        if (bytes.length>8192 || bytes.length==0) throw new IllegalArgumentException();
+        var body = JSON.readTree(bytes);
+        if (!body.isObject()) throw new IllegalArgumentException();
+        return body;
     }
 
     private static String ref(JsonNode node) {
@@ -104,7 +114,7 @@ class V1Creation {
         return node.asString();
     }
 
-    private static long number(JsonNode node) {
+    static long number(JsonNode node) {
         if (!node.isIntegralNumber() || !node.canConvertToLong() || node.asLong()<1
                 || node.asLong()>9007199254740991L) throw new IllegalArgumentException();
         return node.asLong();

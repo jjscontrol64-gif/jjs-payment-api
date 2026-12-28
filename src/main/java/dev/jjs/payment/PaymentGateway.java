@@ -2,7 +2,7 @@ package dev.jjs.payment;
 
 import java.util.UUID;
 
-interface PaymentGateway {
+public interface PaymentGateway {
     record Approval(UUID operationId, String orderId, String paymentKey, long amount) {}
     record Cancellation(UUID operationId, String paymentKey, String reason) {}
     // Cancel evidence must belong to the requested operation, never an earlier rejection.
@@ -13,15 +13,35 @@ interface PaymentGateway {
     Result cancel(Cancellation cancellation);
     Result lookup(String paymentKey, UUID operationId);
 
+    record Verdict(String status, String code) {}
+
+    /** Only matching, complete evidence settles an approval. Everything else stays UNKNOWN. */
+    static Verdict judgeApproval(Result result, String orderId, String paymentKey, long amount) {
+        if (result == null || result.status() == null) return new Verdict("UNKNOWN", "PG_INVALID_RESPONSE");
+        if (!orderId.equals(result.orderId()) || !paymentKey.equals(result.paymentKey())
+                || amount != result.totalAmount() || !"KRW".equals(result.currency())) {
+            return new Verdict("UNKNOWN", "PG_MISMATCH");
+        }
+        return switch (result.status()) {
+            case "DONE" -> Long.valueOf(amount).equals(result.balanceAmount())
+                    && result.cancelStatus() == null && result.cancelAmount() == null
+                    ? new Verdict("PAID", "APPROVED") : new Verdict("UNKNOWN", "PG_INVALID_RESPONSE");
+            case "ABORTED", "EXPIRED" -> new Verdict("FAILED", result.status());
+            case "READY", "IN_PROGRESS" -> new Verdict("UNKNOWN", "PG_PENDING");
+            case "CANCELED", "PARTIAL_CANCELED" -> new Verdict("UNKNOWN", "PG_UNEXPECTED_CANCEL");
+            default -> new Verdict("UNKNOWN", "PG_UNRESOLVED");
+        };
+    }
+
     default int reasonLimit() { return 200; }
 
     enum Issue { RESPONSE_LOST, NOT_FOUND, UNAVAILABLE, PG_INVALID_RESPONSE, PG_AUTH, PG_PENDING,
         PG_CONFLICT, PG_REJECTED, PG_INVALID_REQUEST, PG_TIMEOUT, PG_RATE_LIMITED }
 
     class Uncertain extends RuntimeException {
-        final Issue issue;
+        public final Issue issue;
 
-        Uncertain(Issue issue) {
+        public Uncertain(Issue issue) {
             super(issue.name());
             this.issue = issue;
         }

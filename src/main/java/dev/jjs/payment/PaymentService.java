@@ -146,22 +146,11 @@ class PaymentService {
             return store.finish(expected, UNKNOWN, operation, "PG_MISMATCH", trace);
         }
         return switch (expected.operation()) {
-            case CONFIRM -> resolveApproval(expected, operation, trace, result);
+            case CONFIRM -> {
+                var verdict = PaymentGateway.judgeApproval(result, expected.orderId(), expected.paymentKey(), expected.amount());
+                yield store.finish(expected, Payment.Status.valueOf(verdict.status()), operation, verdict.code(), trace);
+            }
             case CANCEL -> resolveCancellation(expected, operation, trace, result);
-        };
-    }
-
-    private Payment resolveApproval(Payment expected, String operation, UUID trace, PaymentGateway.Result result) {
-        return switch (result.status()) {
-            case "DONE" -> Long.valueOf(expected.amount()).equals(result.balanceAmount())
-                    && result.cancelStatus() == null && result.cancelAmount() == null
-                    ? store.finish(expected, PAID, operation, "APPROVED", trace)
-                    : store.finish(expected, UNKNOWN, operation, "PG_INVALID_RESPONSE", trace);
-            case "ABORTED", "EXPIRED" -> store.finish(expected, FAILED, operation, result.status(), trace);
-            case "READY", "IN_PROGRESS" -> store.finish(expected, UNKNOWN, operation, "PG_PENDING", trace);
-            case "CANCELED", "PARTIAL_CANCELED" ->
-                    store.finish(expected, UNKNOWN, operation, "PG_UNEXPECTED_CANCEL", trace);
-            default -> store.finish(expected, UNKNOWN, operation, "PG_UNRESOLVED", trace);
         };
     }
 

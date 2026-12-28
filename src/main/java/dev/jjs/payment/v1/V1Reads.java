@@ -54,7 +54,7 @@ class V1Reads {
         return event.isPresent() ? ResponseEntity.ok(event.get()) : missing(traceId);
     }
 
-    private static UUID parse(String text) {
+    static UUID parse(String text) {
         try {
             UUID id = UUID.fromString(text);
             return id.toString().equalsIgnoreCase(text) ? id : null;

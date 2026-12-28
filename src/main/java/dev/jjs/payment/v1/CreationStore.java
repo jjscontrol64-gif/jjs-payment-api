@@ -1,11 +1,8 @@
 package dev.jjs.payment.v1;
 
 import dev.jjs.payment.security.PaymentCaller;
-import java.nio.charset.StandardCharsets;
-import java.util.Base64;
 import java.util.List;
 import java.util.UUID;
-import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import javax.sql.DataSource;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -21,19 +18,11 @@ final class CreationStore {
         db = JdbcClient.create(source);
         tx = new TransactionTemplate(new DataSourceTransactionManager(source));
         tx.setIsolationLevel(TransactionTemplate.ISOLATION_REPEATABLE_READ);
-        byte[] bytes = Base64.getDecoder().decode(encoded);
-        if (bytes.length!=32) throw new IllegalStateException("Invalid digest configuration");
-        secret = new SecretKeySpec(bytes,"HmacSHA256");
+        secret = V1Crypto.key(encoded,"HmacSHA256");
     }
 
     private byte[] digest(String value) {
-        try {
-            var mac = Mac.getInstance("HmacSHA256");
-            mac.init(secret);
-            return mac.doFinal(value.getBytes(StandardCharsets.UTF_8));
-        } catch (java.security.GeneralSecurityException e) {
-            throw new IllegalStateException(e);
-        }
+        return V1Crypto.digest(secret,value);
     }
 
     record Order(String external, String member, long version, long amount, UUID key) {
