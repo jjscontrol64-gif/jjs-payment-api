@@ -167,19 +167,22 @@ class V1Approval {
 
     static ResponseEntity<?> settle(ApprovalStore store, PaymentCaller caller, String scope, ApprovalStore.Operation op,
                                     UUID trace, Supplier<PaymentGateway.Result> call) {
-        Verdict verdict;
+        store.finish(op,judge(op,call),trace);
+        return answer(store.result(caller,op.payment(),scope,op.command()));
+    }
+
+    /** Calls the PG once. A failed call is an unresolved result, never a refusal. */
+    static Verdict judge(ApprovalStore.Operation op, Supplier<PaymentGateway.Result> call) {
         try {
             var reply = call.get();
-            verdict = op.action().equals("CANCEL")
+            return op.action().equals("CANCEL")
                     ? PaymentGateway.judgeCancellation(reply,op.pgOrder(),op.paymentKey(),op.amount())
                     : PaymentGateway.judgeApproval(reply,op.pgOrder(),op.paymentKey(),op.amount());
         } catch (PaymentGateway.Uncertain uncertain) {
-            verdict = new Verdict("UNKNOWN",uncertain.issue.name());
+            return new Verdict("UNKNOWN",uncertain.issue.name());
         } catch (RuntimeException failure) {
-            verdict = new Verdict("UNKNOWN","UNAVAILABLE");
+            return new Verdict("UNKNOWN","UNAVAILABLE");
         }
-        store.finish(op,verdict,trace);
-        return answer(store.result(caller,op.payment(),scope,op.command()));
     }
 
     private static boolean ready(ApprovalStore.Candidate checked) { return "READY".equals(checked.target().status()); }

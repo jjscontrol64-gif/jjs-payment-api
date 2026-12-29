@@ -7,7 +7,7 @@
 | 사례 | 기대 결과 |
 |---|---|
 | 기본 mock 및 toss-test | 기존 스키마와 V1~V4 유지. v1 등록부·조회 핸들러 비활성 |
-| 전용 DB에 최초 기동과 재기동 | payment_v1에 V5~V9 각각 한 번, 기존 DB에 v1 테이블 0개. 다른 DB·계정·혼합 프로필은 전용 마이그레이션 전 거부 |
+| 전용 DB에 최초 기동과 재기동 | payment_v1에 V5~V10 각각 한 번, 기존 DB에 v1 테이블 0개. 다른 DB·계정·혼합 프로필은 전용 마이그레이션 전 거부 |
 | 등록부 활성화 | 등록된 issuer·azp·용도·scope, worker 주체 일치 필수. 비활성화와 권한 회수 즉시 반영. DB 장애 시 503, 설정으로 폴백 금지 |
 | 같은 고객과 ORDER-001을 GAME 10000원, SHOP 30000원에 등록 | 양쪽 생성 가능, 프로젝트 내 주문 중복과 전역 PG 주문번호 중복 거부. 회원·금액·상점 재귀속 거부 |
 | 본인 결제 조회 | 현재 회원·주문 확인과 응답 대조 후 해당 거래만 200. 소유권과 무관한 내부 데이터 제외 |
@@ -67,17 +67,33 @@
 | 응답 유실, 원승인만 보이는 조회 | 202 UNKNOWN, 이벤트 0건. 조회로만 확정하며 취소를 다시 보내지 않음 |
 | 처리권 저장 후 PG 호출 전 종료 | 자동 재전송 0건. 조회에 원승인만 보이므로 UNKNOWN 유지 |
 
+**자동 조회.** 고객 요청 없이 실행된다. 모든 사례에서 PG 승인·취소 추가 요청은 0건이고 결과 이벤트는 최대 1건이다.
+
+| 사례 | 기대 결과 |
+|---|---|
+| 처리 기한 전 | 조회 0회 |
+| 승인·취소 응답 유실 | 조회로 PAID 또는 CANCELED 확정. 프로젝트 주문 확인도 호출하지 않음 |
+| 취소 후 원승인만 조회 | UNKNOWN 유지, 다음 간격에 다시 조회 |
+| 처리권 저장 직후 종료된 승인 | 미발견이면 UNKNOWN 유지. PG가 EXPIRED·ABORTED를 반환하면 FAILED와 거절 이벤트 1건 |
+| 처리권 저장 직후 종료된 취소 | 계속 보류하고 경보 1회. 거절로 종결하지 않음 |
+| 여러 서버의 동시 실행, 고객 재조회와 겹침 | 확정 1회. 여러 서버가 같은 차례에 하는 조회는 1회 |
+| 조회 중 종료 | 처리권 120초가 지나면 이어서 조회. 이전 처리권으로 일정을 바꿀 수 없음 |
+| 회원·프로젝트 정지 | 이미 시작한 거래는 계속 확정 |
+| 한 거래의 결제 키 복호화·저장 실패 | 다른 거래는 계속 처리. 해당 거래는 다음 간격에 다시 조회 |
+| PG 호출 제한 | 그 회차를 멈추고 남은 거래는 다음 회차에 처리 |
+
 ## 실행 경계
 
 기본값은 비활성이다. 기존 [mock과 toss-test 설정](../README.md#기존-db로-앱-실행), V1·V3 공통 경로, V2·V4 mock 경로 및 기존 이력을 보존한다. v1은 명시적으로 활성화한 로컬 단일 mock 앱에만 연결한다. 기존 mock API와 v1은 각각 다른 DB와 계정으로 실행한다. 기존 거래에 프로젝트나 회원을 추정해 넣지 않는다.
 
 [기동 검사](../src/main/java/dev/jjs/payment/v1/V1Database.java)는 별도 DataSource로 전용 DB와 로그인 계정을 확인한다. 전용 [V5](../src/main/resources/db/payment-v1/V5__project_registry_and_owned_payments.sql)는 payment_v1 스키마와 그 안의 독립 flyway_schema_history를 사용한다. 신규 이력의 첫 버전은 5다. 기존 DB에서 4 다음에 실행하는 방식은 지원하지 않는다. [Flyway 탐색 경로](https://documentation.red-gate.com/flyway/reference/configuration/flyway-locations-setting)와 [PostgreSQL 스키마](https://www.postgresql.org/docs/17/ddl-schemas.html)를 참고한다.
 
-- 전용 빈 DB 이름은 jjs_payment_v1이다. 소유자 jjs_v1_owner, 조회자 jjs_v1_reader, 생성자 jjs_v1_creator, 승인자 jjs_v1_approver, 취소자 jjs_v1_canceler, 전송자 jjs_v1_deliverer를 분리한다. V6~V9가 기능별 권한을 부여하므로 **여섯 계정 모두 마이그레이션 전에 만들어야 한다**. 생성이나 승인 기능을 끄더라도 같다. 사용하는 계정은 로그인 가능해야 하고 슈퍼유저·역할 생성·DB 생성·복제·RLS 우회 권한을 부여하지 않는다. 조회자·생성자·승인자·취소자·전송자에게 소유자 또는 전체 데이터 읽기·쓰기 역할을 상속하지 않는다.
+- 전용 빈 DB 이름은 jjs_payment_v1이다. 소유자 jjs_v1_owner, 조회자 jjs_v1_reader, 생성자 jjs_v1_creator, 승인자 jjs_v1_approver, 취소자 jjs_v1_canceler, 전송자 jjs_v1_deliverer, 복구자 jjs_v1_recoverer를 분리한다. V6~V10이 기능별 권한을 부여하므로 **일곱 계정 모두 마이그레이션 전에 만들어야 한다**. 생성이나 승인 기능을 끄더라도 같다. 사용하는 계정은 로그인 가능해야 하고 슈퍼유저·역할 생성·DB 생성·복제·RLS 우회 권한을 부여하지 않는다. 조회자·생성자·승인자·취소자·전송자·복구자에게 소유자 또는 전체 데이터 읽기·쓰기 역할을 상속하지 않는다.
 - V5는 프로젝트·클라이언트·scope·상점·회원 연결과 거래를 만들고, 거래와 현재 작업의 상호 참조에 필요한 명령·시도·이력·결과 대기까지 함께 생성한다. 조회 계정에는 스키마 사용과 조회에 필요한 테이블·열의 SELECT만 부여한다. 결제 키, 멱등 검증값, 원본 이력은 조회할 수 없다. [PostgreSQL 권한](https://www.postgresql.org/docs/17/ddl-priv.html)
 - 이미 공개한 V5는 수정하지 않고 [V6](../src/main/resources/db/payment-v1/V6__payment_creation_access.sql)에서 생성자 권한만 추가한다. 생성자는 회원 연결·READY 결제·명령·이력을 추가할 수 있다. 수정과 삭제, PG 키 열, 결제 시도 연결, 결과 이벤트 추가 권한은 없다. 따라서 이 계정만으로 승인이나 취소 처리권을 얻을 수 없다.
 - [V7](../src/main/resources/db/payment-v1/V7__payment_approval_access.sql)은 암호화한 결제 키 테이블과 승인자 권한을 추가한다. 승인자는 시도 발급·소비, 승인 명령, 상태·이력·결과 이벤트 저장만 할 수 있다. 결제를 새로 만들거나 금액·소유자·상점·등록부를 바꿀 수 없다. 등록 행의 잠금에는 수정 권한이 필요하므로 소유자 권한으로 실행되는 hold_access 함수로만 잠근다.
 - [V9](../src/main/resources/db/payment-v1/V9__payment_cancellation.sql)는 취소 명령에 프로젝트가 발급한 취소 의도 UUID를 저장하고 취소자 권한을 추가한다. 의도는 취소 명령에만 있고 바꿀 수 없다. 취소자는 취소 명령과 상태·이력·결과 이벤트만 저장한다. 승인자는 취소 명령을 만들 수 없다. 전송 뷰는 네 종류의 결과를 모두 내보낸다.
+- [V10](../src/main/resources/db/payment-v1/V10__lookup_recovery.sql)은 조회 일정 lookups와 조회 기록 lookup_history, 복구자 권한을 추가한다. 복구자는 이미 시작한 명령의 결과와 이력·이벤트만 저장한다. 명령을 만들거나 현재 작업을 바꿀 수 없으므로 승인·취소 처리권을 얻을 수 없다.
 - 운영용 프로필과 등록 관리 API는 없다. 마이그레이션은 프로젝트, 계정, 거래 데이터를 자동으로 넣지 않는다. [가상 등록부](../src/test/resources/v1-registry.sql)와 [가상 거래](../src/test/resources/v1-ownership.sql)는 테스트 전용이다. 운영 이전에는 마이그레이션을 앱과 분리하고 별도 권한·감사·비밀 관리 및 회수 절차를 검토한다.
 
 ## 로컬 설정과 등록
@@ -99,10 +115,12 @@
 | payments.v1.delivery.enabled | 기본 false. 전용 DB 모드에서 true일 때만 전송을 시작한다 |
 | payments.v1.database.deliverer-password | 전송 기능을 켤 때 필수인 전송자 비밀값 |
 | payments.v1.delivery.targets.[프로젝트 ID] | url, client, audience, credential-ref, secret. 주문 확인과 별개다 |
+| payments.v1.recovery.enabled | 기본 false. true일 때만 자동 조회를 시작한다. 결제 키를 열어야 하므로 승인 기능이 꺼져 있으면 기동을 거부한다 |
+| payments.v1.database.recoverer-password | 자동 조회를 켤 때 필수인 복구자 비밀값 |
 | payments.v1.database.approver-password | 승인 기능을 켤 때 필수인 승인자 비밀값 |
 | payments.v1.approval.digest-secret, key-secret | 각각 32바이트 난수의 Base64이며 서로 달라야 한다. 앞의 값은 시도·멱등 키·요청 내용의 HMAC, 뒤의 값은 결제 키의 AES-GCM 암호화에 쓴다. 교체는 아직 지원하지 않는다. key-secret을 잃으면 미확정 승인을 조회할 수 없다 |
 | payments.v1.approval.attempt-ttl | 시도 유효 시간. 기본 10분은 로컬 시험을 위해 정한 값이며 계약 검토에서 확정한다 |
-| payments.stale-after | 처리 중 거래를 재조회할 수 있을 때까지의 시간. 기존 앱과 같은 값을 쓴다 |
+| payments.stale-after | 처리 중 거래를 재조회할 수 있을 때까지의 시간. 자동 조회의 첫 시각도 정한다. 기존 앱과 같은 값을 쓴다 |
 | payments.v1.security.enabled, issuer, secret | [인증 설정](v1-security.md#인증-설정). DB 모드에서는 정적 clients 매핑을 함께 설정할 수 없다 |
 | payments.v1.orders.[프로젝트 ID] | url, client, audience, credential-ref, secret을 프로젝트별로 지정한다. 등록부와 동일한 대소문자를 사용한다. 비밀값은 DB에 저장하지 않는다 |
 
@@ -134,19 +152,34 @@ psql -X -h 127.0.0.1 -p 15432 -U jjs_v1_owner -d jjs_payment_v1 -v ON_ERROR_STOP
 
 중지하려면 전송 설정을 끄고 대기·격리 행과 원본 이벤트를 보존한다. 202 이후 누락 복구는 프로젝트 worker가 GET /v1/payments/{id}/events/{sequence}로 처리한다. 기존 GET /v1/events/{eventId}도 유지한다.
 
+## 자동 조회
+
+[복구 작업](../src/main/java/dev/jjs/payment/v1/LookupRecovery.java)은 5초마다 실행되며 조회할 차례가 된 거래를 최대 20건 처리한다. **PG에는 조회만 요청한다.**
+
+1. 처리 시작 후 90초가 지난 미확정 명령을 lookups에 등록하고 조회한다. 풀리지 않으면 처리 시작 기준 약 2분, 5분, 15분, 40분에 조회하고 이후 6시간마다 반복한다. 간격마다 최대 10%를 더한다. 끝나는 횟수는 정해 두지 않았다.
+2. 120초 처리권을 커밋한 뒤 DB 연결 없이 PG를 조회한다. 고객 재조회와 같은 판정과 저장 코드를 쓴다. 결과가 나오면 상태·이력·이벤트를 함께 저장하고 V8 전송기가 프로젝트에 알린다.
+3. 조회마다 결과 코드와 추적 ID를 lookup_history에 남긴다. 같은 미확정 응답이 반복돼도 결제 이력은 늘리지 않는다.
+4. 승인은 40분, 취소는 15분이 지나도 풀리지 않으면 경고 로그를 한 번 남기고 lookups.alerted_at에 시각을 저장한다. 외부 알림 연결과 사람이 처리하는 해소 건은 아직 없다.
+
+적용할 때는 jjs_v1_recoverer를 먼저 만들고 V10을 적용한 뒤 payments.v1.recovery.enabled를 켠다. 켜는 즉시 **기존 미확정 거래도 조회 대상**이 된다. 끄면 새 조회가 멈추고 일정과 기록은 남는다. 고객 재조회는 이 설정과 별개로 동작한다. 현재는 상점의 provider가 MOCK인 거래만 조회한다.
+
+확인이 필요한 거래는 로컬 전용 DB 소유자로 조회한다.
+
+```sql
+SELECT l.command_id, b.action, b.started_at, l.attempts, l.due_at, l.alerted_at
+FROM payment_v1.lookups l JOIN payment_v1.commands b USING (command_id)
+WHERE b.finished_at IS NULL ORDER BY b.started_at;
+```
+
 ## 취소 적용 순서와 수동 해소
 
 1. 두 프로젝트의 수신자를 네 종류의 결과를 처리하는 버전으로 먼저 바꾼다. 이전 수신자는 유효한 순번 2를 모순으로 격리한다.
 2. jjs_v1_canceler를 만든 뒤 V9를 적용한다. V9 이전 앱도 승인 결과는 그대로 저장하고 전송한다.
 3. payments.v1.cancellation.enabled를 켜고 등록부에 payments:cancel을 추가한 다음 인증 서버에서 scope를 발급한다.
 
-멈출 때는 payments:cancel 발급부터 거둔다. 취소 이벤트가 한 건이라도 생긴 뒤에는 수신자를 이전 버전으로 되돌리지 않는다. 승인 기능을 끄면 미확정 취소의 재조회도 멈춘다.
+멈출 때는 payments:cancel 발급부터 거둔다. 취소 이벤트가 한 건이라도 생긴 뒤에는 수신자를 이전 버전으로 되돌리지 않는다. 승인 기능을 끄면 미확정 취소의 재조회도 멈추고, 자동 조회가 켜져 있으면 기동을 거부한다.
 
-**처리권 저장 후 PG 호출 전에 종료된 취소**는 조회로 확정되지 않는다. PG에는 원승인만 있고, 이는 취소 요청이 늦게 처리되는 경우와 구별되지 않기 때문이다. 결제는 UNKNOWN, 주문은 CANCEL_PENDING에 머물며 지급하지 않는다. 자동으로 다시 보내지 않는다. 아래는 제안이며 구현하지 않았다.
-
-1. 담당자가 PG 관리 화면에서 해당 주문번호의 취소 내역과 잔액을 확인하고, PG가 안내하는 처리 지연 한도가 지났는지 확인한다.
-2. PG에 취소가 있으면 재조회로 확정한다. 없으면 두 번째 담당자가 근거를 확인한다.
-3. 취소되지 않았음이 확인된 경우에만 전용 관리 기능으로 해당 명령을 CANCEL_REJECTED로 종결한다. 수행자·승인자·근거를 이력에 남긴다. 결과 이벤트가 보류를 풀고 고객은 새 의도로 다시 취소할 수 있다. DB를 직접 수정하지 않는다.
+**처리권 저장 후 PG 호출 전에 종료된 취소**는 조회로 확정되지 않는다. PG에는 원승인만 있고, 이는 취소 요청이 늦게 처리되는 경우와 구별되지 않기 때문이다. 결제는 UNKNOWN, 주문은 CANCEL_PENDING에 머물며 지급하지 않는다. 자동으로 다시 보내지 않는다. 승인과 취소의 해소 절차는 [미확정 승인·취소 해소안](../../jjs-platform-docs/architecture/unresolved-payments.md)에서 검토 중이다. 자동 조회만 구현했고 사람이 종결하거나 재전송하는 기능은 없다. **취소 내역이 없다는 이유만으로 CANCEL_REJECTED로 종결하지 않는다.** 늦은 취소가 성공하면 환불과 지급이 모두 일어날 수 있다.
 
 ## 검증 및 복구
 
@@ -158,9 +191,9 @@ node --test src/test/js/toss.test.mjs src/test/js/recovery.test.mjs
 ..\jjs-auth-server\.venv\Scripts\python.exe -B -u .\verification\keycloak_reads.py --database
 ```
 
-[재기동 시험](../src/test/java/dev/jjs/payment/V1DatabaseTest.java)은 V5~V9 단일 적용과 Swagger 노출 경계를 확인한다. [생성 시험](../src/test/java/dev/jjs/payment/v1/V1CreationTest.java)은 실제 PostgreSQL에서 중복·경합·롤백·계정 권한을 확인한다. [승인 시험](../src/test/java/dev/jjs/payment/v1/V1ApprovalTest.java)은 호출 횟수를 세는 PG 대역으로 위 승인 기준을 검사한다. [취소 시험](../src/test/java/dev/jjs/payment/v1/V1CancellationTest.java)은 같은 방식으로 전액 취소 기준을 검사한다. [소유권 시험](../src/test/java/dev/jjs/payment/v1/V1AccessTest.java)은 실제 PostgreSQL과 주문 확인 HTTP 대역을 사용한다. [Keycloak 시험](../verification/keycloak_reads.py)은 실행 JAR과 임시 realm을 연결한다.
+[재기동 시험](../src/test/java/dev/jjs/payment/V1DatabaseTest.java)은 V5~V10 단일 적용과 Swagger 노출 경계를 확인한다. [생성 시험](../src/test/java/dev/jjs/payment/v1/V1CreationTest.java)은 실제 PostgreSQL에서 중복·경합·롤백·계정 권한을 확인한다. [승인 시험](../src/test/java/dev/jjs/payment/v1/V1ApprovalTest.java)은 호출 횟수를 세는 PG 대역으로 위 승인 기준을 검사한다. [취소 시험](../src/test/java/dev/jjs/payment/v1/V1CancellationTest.java)은 같은 방식으로 전액 취소 기준을 검사한다. [자동 조회 시험](../src/test/java/dev/jjs/payment/v1/LookupRecoveryTest.java)은 고객 요청 없이 위 자동 조회 기준을 검사한다. [소유권 시험](../src/test/java/dev/jjs/payment/v1/V1AccessTest.java)은 실제 PostgreSQL과 주문 확인 HTTP 대역을 사용한다. [Keycloak 시험](../verification/keycloak_reads.py)은 실행 JAR과 임시 realm을 연결한다.
 
-문제가 생기면 신규 요청을 중단하고 전용 DB 설정을 끈 뒤 정적 인증 설정도 비활성화하여 재기동한다. 생성만 멈추려면 payments.v1.creation.enabled를 끈다. 기존 조회는 유지된다. payments.v1.approval.enabled를 끄면 새 승인과 함께 **미확정 승인의 재조회도 멈춘다**. 끄기 전에 CONFIRMING과 UNKNOWN 거래를 먼저 확인한다. 처리권 커밋과 PG 요청 사이에 앱이 종료되면 PG에 거래가 없어 조회로 확정되지 않는다. 자동으로 다시 승인하지 않으며 운영자 해소 절차는 아직 없다. V5~V9 이력·소유권·거래와 전달 상태는 보존한다. 기존 /api로 자동 우회하거나 Flyway clean 또는 임의 소유권 변경으로 복구하지 않는다.
+문제가 생기면 신규 요청을 중단하고 전용 DB 설정을 끈 뒤 정적 인증 설정도 비활성화하여 재기동한다. 생성만 멈추려면 payments.v1.creation.enabled를 끈다. 기존 조회는 유지된다. payments.v1.approval.enabled를 끄면 새 승인과 함께 **미확정 승인의 재조회도 멈춘다**. 끄기 전에 CONFIRMING과 UNKNOWN 거래를 먼저 확인한다. 처리권 커밋과 PG 요청 사이에 앱이 종료되면 승인은 PG가 만료를 알려 줄 때만, 취소는 조회로 확정되지 않는다. 자동으로 다시 승인하지 않으며 운영자 해소 절차는 아직 없다. V5~V9 이력·소유권·거래와 전달 상태는 보존한다. 기존 /api로 자동 우회하거나 Flyway clean 또는 임의 소유권 변경으로 복구하지 않는다.
 
 ## 2026-12-27 검증 기록
 
@@ -200,3 +233,12 @@ clean build에서 Java 104건 통과, 실패·건너뜀 0건. JavaScript 14건 �
 - 별도 사본의 소스에 결함 8개를 하나씩 넣어 모두 검출했다. 재인증 생략, 미래 로그인 허용, 의도 미전달, 원승인을 거절로 해석, 잠금과 재확인 생략, PAID 검사 생략, 요청 내용 비교 생략, 처리 기한 무시다.
 - clean build 8분 6초, Java 118건·JavaScript 14건 통과. 실패·오류·건너뜀 0건이다. 임시 Keycloak 조회 회귀를 정적 설정과 DB 모드에서 통과했고, [HTTPS 통합 시험](../../jjs-platform-samples/acceptance.md)에서 재인증과 취소를 확인했다.
 - 처리권 저장 직후 종료된 거래의 수동 해소 기능, 호출 빈도 제한 429, 비밀값 교체, 실제 PG 연결, 부하와 독립 검토는 남아 있다.
+
+## 2026-12-29 자동 조회 검증 기록
+
+- 실제 PostgreSQL에서 [자동 조회 시험](../src/test/java/dev/jjs/payment/v1/LookupRecoveryTest.java) 17건을 통과했다. PG 응답은 대역이고 승인·취소와 조회 횟수를 따로 센다. 구현 전에는 먼저 작성한 15건 중 11건이 실패했다. 나머지 4건은 권한과 설정, 또는 아무 일도 하지 않아야 하는 사례다.
+- 별도 사본의 소스에 결함 12개를 하나씩 넣었다. 처음에는 10개만 검출했다. 후보 행의 잠금 생략과 만료된 처리권의 일정 변경을 놓쳤는데, 동시 실행 시험이 실행 순서에 따라 통과할 수 있었기 때문이다. 순서를 고정한 시험 2건을 추가해 모두 검출했다.
+- clean build 9분 25초, Java 135건·JavaScript 14건 통과. 실패·오류·건너뜀 0건이다. 임시 Keycloak 조회 회귀를 정적 설정과 DB 모드에서 통과했다.
+- 이 회귀를 Git Bash에서 실행했을 때는 검사 항목을 통과한 뒤 Keycloak이 Ctrl+C에 반응하지 않아 종료 시간 초과로 실패했다. 같은 JAR을 PowerShell에서 실행하면 통과했다. 위 명령은 PowerShell에서 실행한다.
+- [HTTPS 통합 시험](../../jjs-platform-samples/acceptance.md)에서 고객 세션을 없앤 뒤 유실된 승인과 취소를 자동 조회로 확정했다.
+- PG의 인증 만료는 시험용 대역으로만 확인했다. 외부 알림 연결, 사람이 처리하는 해소 건, 확정된 거래에 늦게 온 모순된 결과의 경보, 오래된 조회 기록 정리, 실제 PG 연결, 부하와 독립 검토는 남아 있다.

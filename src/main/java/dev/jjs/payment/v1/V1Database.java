@@ -1,5 +1,7 @@
 package dev.jjs.payment.v1;
 
+import dev.jjs.payment.PaymentGateway;
+import java.time.Duration;
 import java.util.Arrays;
 import org.flywaydb.core.Flyway;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -79,6 +81,23 @@ class V1Database {
                     Bindable.mapOf(String.class,OrderReadVerifier.Target.class)).get();
             return new ResultDelivery(JdbcClient.create(writer),env.getRequiredProperty("payments.v1.security.issuer"),
                     targets,OrderReadVerifier.client());
+        }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnProperty(name="payments.v1.recovery.enabled", havingValue="true")
+    @org.springframework.scheduling.annotation.EnableScheduling
+    static class RecoveryConfiguration {
+        @Bean
+        LookupRecovery lookupRecovery(Environment env, V1Store migrated, PaymentGateway gateway) {
+            if (!env.getProperty("payments.v1.approval.enabled",Boolean.class,false))
+                throw new IllegalStateException("Lookup recovery requires approval");
+            var writer = source(env.getRequiredProperty(PREFIX+"url"),"jjs_v1_recoverer",
+                    env.getRequiredProperty(PREFIX+"recoverer-password"));
+            var store = new ApprovalStore(writer,env.getRequiredProperty("payments.v1.approval.digest-secret"),
+                    env.getRequiredProperty("payments.v1.approval.key-secret"));
+            return new LookupRecovery(store,gateway,env.getProperty("payments.stale-after",Duration.class,
+                    Duration.ofSeconds(90)));
         }
     }
 

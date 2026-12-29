@@ -31,7 +31,7 @@ def random_key():
 
 def prepare(stack, folder, values, issuer, origins):
     jar, = [p for p in (REPO/"build/libs").glob("*.jar") if not p.name.endswith("-plain.jar")]
-    credentials = {name:secrets.token_urlsafe(36) for name in ("jjs_mock","jjs_v1_owner","jjs_v1_reader","jjs_v1_creator","jjs_v1_approver","jjs_v1_canceler","jjs_v1_deliverer")}
+    credentials = {name:secrets.token_urlsafe(36) for name in ("jjs_mock","jjs_v1_owner","jjs_v1_reader","jjs_v1_creator","jjs_v1_approver","jjs_v1_canceler","jjs_v1_deliverer","jjs_v1_recoverer")}
 
     def connect(role, dbname):
         password = values["db"] if role=="local_admin" else credentials[role]
@@ -52,7 +52,8 @@ def prepare(stack, folder, values, issuer, origins):
             "owner-password":credentials["jjs_v1_owner"],"reader-password":credentials["jjs_v1_reader"],
             "creator-password":credentials["jjs_v1_creator"],"approver-password":credentials["jjs_v1_approver"],
             "canceler-password":credentials["jjs_v1_canceler"],
-            "deliverer-password":credentials["jjs_v1_deliverer"]},
+            "deliverer-password":credentials["jjs_v1_deliverer"],
+            "recoverer-password":credentials["jjs_v1_recoverer"]},
         "payments.v1.cancellation":{"enabled":True},
         "payments.v1.delivery":{"enabled":True,"targets":{
             "["+name.upper()+"]":dict(url=origin+"/internal/v1/payment-events",client="payment-to-"+name,
@@ -76,8 +77,8 @@ def prepare(stack, folder, values, issuer, origins):
         while running:
             stop(running.pop())
 
-    def launch(lose_reply=False, lose_cancel=False, max_auth_age="5m"):
-        """Losing the reply still leaves the mock PG's own decision recorded."""
+    def launch(lose_reply=False, lose_cancel=False, max_auth_age="5m", recover=False):
+        """Losing the reply still leaves the mock PG's own decision recorded. Recovery starts after 1 second here."""
         halt()
         proc = subprocess.Popen(["java","-XX:TieredStopAtLevel=1", "-XX:ActiveProcessorCount=2",
                                  "-Djavax.net.ssl.trustStore="+str(folder/"trust.p12"),
@@ -85,7 +86,9 @@ def prepare(stack, folder, values, issuer, origins):
                                  "--server.address=127.0.0.1",
                                  "--payments.mock.lose-confirm-response="+str(lose_reply).lower(),
                                  "--payments.mock.lose-cancel-response="+str(lose_cancel).lower(),
-                                 "--payments.v1.cancellation.max-auth-age="+max_auth_age],env=env,cwd=folder,
+                                 "--payments.v1.cancellation.max-auth-age="+max_auth_age,
+                                 "--payments.v1.recovery.enabled="+str(recover).lower(),
+                                 "--payments.stale-after="+("1s" if recover else "90s")],env=env,cwd=folder,
                                 stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         running.append(proc)
         for _ in range(150):
