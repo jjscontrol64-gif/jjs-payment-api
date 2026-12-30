@@ -10,7 +10,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 
 /**
- * Settles approvals and cancellations whose customer never came back. It only looks results up.
+ * Settles approvals and cancellations whose customer never came back. It looks results up first.
+ * An approval is never sent again. A cancellation may be, if switched on, as the identical request and at most three times.
  * Suspended projects and members do not stop it, because the money may already have moved.
  */
 final class LookupRecovery {
@@ -21,11 +22,13 @@ final class LookupRecovery {
     private final ApprovalStore store;
     private final PaymentGateway gateway;
     private final long staleAfter;
+    private final boolean resend;
 
-    LookupRecovery(ApprovalStore store, PaymentGateway gateway, Duration staleAfter) {
+    LookupRecovery(ApprovalStore store, PaymentGateway gateway, Duration staleAfter, boolean resend) {
         this.store = store;
         this.gateway = gateway;
         this.staleAfter = staleAfter.toSeconds();
+        this.resend = resend;
     }
 
     record Job(UUID command, UUID lease, int attempt) {}
@@ -86,6 +89,8 @@ final class LookupRecovery {
             var open = open(job);
             var op = open.operation;
             verdict = V1Approval.judge(op,() -> gateway.lookup(op.paymentKey(),op.command()));
+            // The approval is intact and shows no cancellation. The first lookup may just be too early.
+            if (resend && job.attempt>1 && verdict.code().equals("CANCEL_PENDING")) verdict = resend(job,op,verdict,trace);
             // Repeating an unresolved answer would only grow the payment history. lookup_history keeps it.
             if (!verdict.status().equals("UNKNOWN") || !open.unknown) store.finish(op,verdict,trace);
         } catch (RuntimeException failure) {
@@ -93,6 +98,41 @@ final class LookupRecovery {
         }
         plan(job,verdict.code(),trace);
         return verdict.code();
+    }
+
+    /** Records the attempt, sends the original request once more and looks up an unclear reply. */
+    private Verdict resend(Job job, ApprovalStore.Operation op, Verdict pending, UUID trace) {
+        // Open it before the record, so an unreadable reason uses up no attempt.
+        var sealed = store.db.sql("""
+                SELECT sealed_reason FROM payment_v1.cancel_requests WHERE command_id=? AND sealed_reason IS NOT NULL
+                """).param(op.command()).query(byte[].class).optional();
+        if (sealed.isEmpty()) return pending;
+        String reason = store.openReason(op.command(),sealed.get());
+        // Renewing the lease locks it against a successor and covers the two calls below.
+        var number = store.db.sql("""
+                WITH held AS (
+                    UPDATE payment_v1.lookups SET due_at=now()+interval '120 seconds'
+                    WHERE command_id=? AND lease=? RETURNING command_id
+                ), sent AS (
+                    SELECT count(*)::int AS times FROM payment_v1.cancel_resends WHERE command_id=?
+                )
+                INSERT INTO payment_v1.cancel_resends(command_id,number,trace_id)
+                SELECT b.command_id,sent.times+1,? FROM held CROSS JOIN sent
+                JOIN payment_v1.commands b USING(command_id)
+                JOIN payment_v1.cancel_requests r USING(command_id)
+                JOIN payment_v1.payments p ON (p.project_id,p.payment_id)=(b.project_id,b.payment_id)
+                JOIN payment_v1.merchant_accounts m USING(merchant_id)
+                WHERE sent.times<3 AND b.finished_at IS NULL AND b.started_at>now()-interval '14 days'
+                  AND m.credential_ref=r.credential_ref
+                RETURNING number
+                """).params(job.command,job.lease,job.command,trace).query(Integer.class).optional();
+        if (number.isEmpty()) return pending;
+        var reply = V1Approval.judge(op,() -> gateway.cancel(
+                new PaymentGateway.Cancellation(op.command(),op.paymentKey(),reason)));
+        store.db.sql("UPDATE payment_v1.cancel_resends SET result_code=? WHERE command_id=? AND number=?")
+                .params(reply.code(),op.command(),number.get()).update();
+        if (!reply.status().equals("UNKNOWN") || reply.code().equals(PaymentGateway.Issue.PG_RATE_LIMITED.name())) return reply;
+        return V1Approval.judge(op,() -> gateway.lookup(op.paymentKey(),op.command()));
     }
 
     private Open open(Job job) {

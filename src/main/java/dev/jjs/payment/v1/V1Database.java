@@ -97,7 +97,7 @@ class V1Database {
             var store = new ApprovalStore(writer,env.getRequiredProperty("payments.v1.approval.digest-secret"),
                     env.getRequiredProperty("payments.v1.approval.key-secret"));
             return new LookupRecovery(store,gateway,env.getProperty("payments.stale-after",Duration.class,
-                    Duration.ofSeconds(90)));
+                    Duration.ofSeconds(90)),env.getProperty("payments.v1.recovery.resend-cancellations",Boolean.class,false));
         }
     }
 

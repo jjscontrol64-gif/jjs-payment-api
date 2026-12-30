@@ -189,6 +189,9 @@ final class ApprovalStore {
                         V1Crypto.open(vault,r.getBytes("sealed"),binding(project,payment,r.getString("key_ref")))).single();
     }
 
+    byte[] sealReason(UUID command, String reason) { return V1Crypto.seal(vault,reason,"cancel-reason|"+command); }
+    String openReason(UUID command, byte[] sealed) { return V1Crypto.open(vault,sealed,"cancel-reason|"+command); }
+
     /** Selects an unresolved approval or cancellation for a read-only PG lookup. It never makes a payment claimable again. */
     Operation recover(PaymentCaller c, Target checked, Duration staleAfter) {
         return tx.execute(status -> {

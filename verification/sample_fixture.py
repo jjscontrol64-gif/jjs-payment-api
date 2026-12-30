@@ -77,7 +77,7 @@ def prepare(stack, folder, values, issuer, origins):
         while running:
             stop(running.pop())
 
-    def launch(lose_reply=False, lose_cancel=False, max_auth_age="5m", recover=False):
+    def launch(lose_reply=False, lose_cancel=False, max_auth_age="5m", recover=False, resend=False):
         """Losing the reply still leaves the mock PG's own decision recorded. Recovery starts after 1 second here."""
         halt()
         proc = subprocess.Popen(["java","-XX:TieredStopAtLevel=1", "-XX:ActiveProcessorCount=2",
@@ -88,6 +88,7 @@ def prepare(stack, folder, values, issuer, origins):
                                  "--payments.mock.lose-cancel-response="+str(lose_cancel).lower(),
                                  "--payments.v1.cancellation.max-auth-age="+max_auth_age,
                                  "--payments.v1.recovery.enabled="+str(recover).lower(),
+                                 "--payments.v1.recovery.resend-cancellations="+str(resend).lower(),
                                  "--payments.stale-after="+("1s" if recover else "90s")],env=env,cwd=folder,
                                 stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         running.append(proc)
@@ -154,5 +155,10 @@ def prepare(stack, folder, values, issuer, origins):
     def refuse_cancel():
         """The PG will refuse to cancel every payment approved so far."""
         mock.execute("UPDATE mock_pg.approvals SET reject_cancel=true WHERE status='DONE'")
+
+    def block_cancel(blocked):
+        """While blocked, a cancellation fails before the mock PG records anything, as if it never arrived."""
+        mock.execute("ALTER TABLE mock_pg.requests ADD CONSTRAINT unreachable CHECK (operation<>'CANCEL') NOT VALID" if blocked
+                     else "ALTER TABLE mock_pg.requests DROP CONSTRAINT unreachable")
     check(totals()==[0,0,0,0,0],"no prepared payments")
-    return totals,db,SimpleNamespace(launch=launch,halt=halt,pg=pg,cancels=cancels,refuse_cancel=refuse_cancel,redeliver=redeliver,enable_delivery=enable_delivery)
+    return totals,db,SimpleNamespace(launch=launch,halt=halt,pg=pg,cancels=cancels,refuse_cancel=refuse_cancel,block_cancel=block_cancel,redeliver=redeliver,enable_delivery=enable_delivery)

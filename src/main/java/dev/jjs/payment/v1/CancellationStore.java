@@ -55,6 +55,13 @@ final class CancellationStore {
                     VALUES (?,?,?,?,?,?,'CANCEL',?,?,1,'CANCELING',?)
                     """).params(command,c.project(),id,t.owner(),c.issuer(),t.client(),intent,
                             requestDigest(t,request),request.intent).update();
+            // Only an identical request to the same PG key may ever be sent again.
+            base.db.sql("""
+                    INSERT INTO payment_v1.cancel_requests(command_id,project_id,payment_id,credential_ref,sealed_reason)
+                    SELECT ?,p.project_id,p.payment_id,m.credential_ref,?
+                    FROM payment_v1.payments p JOIN payment_v1.merchant_accounts m USING(merchant_id)
+                    WHERE p.project_id=? AND p.payment_id=?
+                    """).params(command,base.sealReason(command,request.reason),c.project(),id).update();
             base.db.sql("""
                     UPDATE payment_v1.payments SET status='CANCELING',current_command_id=?,
                         version=version+1,updated_at=clock_timestamp() WHERE project_id=? AND payment_id=?

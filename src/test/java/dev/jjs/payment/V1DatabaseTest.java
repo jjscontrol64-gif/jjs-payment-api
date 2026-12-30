@@ -40,7 +40,7 @@ class V1DatabaseTest {
             for (int start = 0; start < 2; start++) {
                 try (var app = Demo.mockApp(pg, options)) {
                     assertThat(db.sql("SELECT version FROM payment_v1.flyway_schema_history WHERE success AND version IS NOT NULL ORDER BY installed_rank")
-                            .query(String.class).list()).containsExactly("5","6","7","8","9","10");
+                            .query(String.class).list()).containsExactly("5","6","7","8","9","10","11");
                     assertThat(JdbcClient.create(Demo.mockSource(pg)).sql(
                             "SELECT count(*) FROM pg_namespace WHERE nspname='payment_v1'").query(Integer.class).single()).isZero();
                     assertThat(app.getBean(ThreadPoolTaskScheduler.class).getScheduledThreadPoolExecutor()
