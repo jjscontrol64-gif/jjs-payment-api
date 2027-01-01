@@ -46,7 +46,7 @@ def main():
             db.execute(sql.SQL("CREATE ROLE jjs_mock LOGIN PASSWORD {}").format(sql.Literal(password)))
             db.execute("CREATE DATABASE jjs_payment_mock OWNER jjs_mock")
             if with_db:
-                db_keys = {name: secrets.token_urlsafe(36) for name in ("jjs_v1_owner","jjs_v1_reader","jjs_v1_creator","jjs_v1_approver","jjs_v1_canceler","jjs_v1_deliverer","jjs_v1_recoverer","jjs_v1_closer")}
+                db_keys = {name: secrets.token_urlsafe(36) for name in ("jjs_v1_owner","jjs_v1_reader","jjs_v1_creator","jjs_v1_approver","jjs_v1_canceler","jjs_v1_deliverer","jjs_v1_recoverer","jjs_v1_closer","jjs_v1_alerter")}
                 for role, secret in db_keys.items():
                     db.execute(sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(sql.Identifier(role),sql.Literal(secret)))
                 db.execute("CREATE DATABASE jjs_payment_v1 OWNER jjs_v1_owner")

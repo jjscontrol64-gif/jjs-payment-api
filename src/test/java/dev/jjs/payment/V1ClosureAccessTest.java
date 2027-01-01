@@ -79,7 +79,7 @@ class V1ClosureAccessTest {
         provider.start();
         try (var pg = Demo.database()) {
             var admin = JdbcClient.create(pg.getPostgresDatabase());
-            for (String role : new String[]{"owner","reader","creator","approver","canceler","deliverer","recoverer","closer"})
+            for (String role : new String[]{"owner","reader","creator","approver","canceler","deliverer","recoverer","closer","alerter"})
                 admin.sql("CREATE ROLE jjs_v1_" + role + " LOGIN").update();
             admin.sql("CREATE DATABASE jjs_payment_v1 OWNER jjs_v1_owner").update();
             String[] options = {"--server.port=0", "--payments.v1.database.enabled=true",

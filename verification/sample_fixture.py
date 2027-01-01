@@ -31,7 +31,7 @@ def random_key():
 
 def prepare(stack, folder, values, issuer, origins):
     jar, = [p for p in (REPO/"build/libs").glob("*.jar") if not p.name.endswith("-plain.jar")]
-    credentials = {name:secrets.token_urlsafe(36) for name in ("jjs_mock","jjs_v1_owner","jjs_v1_reader","jjs_v1_creator","jjs_v1_approver","jjs_v1_canceler","jjs_v1_deliverer","jjs_v1_recoverer","jjs_v1_closer")}
+    credentials = {name:secrets.token_urlsafe(36) for name in ("jjs_mock","jjs_v1_owner","jjs_v1_reader","jjs_v1_creator","jjs_v1_approver","jjs_v1_canceler","jjs_v1_deliverer","jjs_v1_recoverer","jjs_v1_closer","jjs_v1_alerter")}
 
     def connect(role, dbname):
         password = values["db"] if role=="local_admin" else credentials[role]
@@ -54,7 +54,8 @@ def prepare(stack, folder, values, issuer, origins):
             "creator-password":credentials["jjs_v1_creator"],"approver-password":credentials["jjs_v1_approver"],
             "canceler-password":credentials["jjs_v1_canceler"],
             "deliverer-password":credentials["jjs_v1_deliverer"],
-            "recoverer-password":credentials["jjs_v1_recoverer"],"closer-password":credentials["jjs_v1_closer"]},
+            "recoverer-password":credentials["jjs_v1_recoverer"],"closer-password":credentials["jjs_v1_closer"],
+            "alerter-password":credentials["jjs_v1_alerter"]},
         "payments.v1.cancellation":{"enabled":True},
         "payments.v1.delivery":{"enabled":True,"targets":{
             "["+name.upper()+"]":dict(url=origin+"/internal/v1/payment-events",client="payment-to-"+name,
@@ -79,9 +80,12 @@ def prepare(stack, folder, values, issuer, origins):
         while running:
             stop(running.pop())
 
-    def launch(lose_reply=False, lose_cancel=False, max_auth_age="5m", recover=False, resend=False, close=False):
-        """Losing the reply still leaves the mock PG's own decision recorded. Recovery starts after 1 second here."""
+    def launch(lose_reply=False, lose_cancel=False, max_auth_age="5m", recover=False, resend=False, close=False, alerts=None):
+        """Losing the reply still leaves the mock PG's own decision recorded. Recovery starts after 1 second here.
+        alerts is the address of a local fake receiver and of its signal. It is checked every second here."""
         halt()
+        watch = dict(zip(("PAYMENTS_V1_ALERTS_URL","PAYMENTS_V1_ALERTS_SIGNAL_URL"),alerts)) | {
+            "PAYMENTS_V1_ALERTS_ENABLED":"true","PAYMENTS_V1_ALERTS_EVERY":"1s"} if alerts else {}
         with log.open("ab") as output:
             proc = subprocess.Popen(["java","-XX:TieredStopAtLevel=1", "-XX:ActiveProcessorCount=2",
                                      "-Djavax.net.ssl.trustStore="+str(folder/"trust.p12"),
@@ -94,7 +98,7 @@ def prepare(stack, folder, values, issuer, origins):
                                      "--payments.v1.recovery.resend-cancellations="+str(resend).lower(),
                                      "--payments.v1.closure.enabled="+str(close).lower(),
                                      "--payments.v1.security.operator-acr=mfa",
-                                     "--payments.stale-after="+("1s" if recover else "90s")],env=env,cwd=folder,
+                                     "--payments.stale-after="+("1s" if recover else "90s")],env=env | watch,cwd=folder,
                                     stdout=output,stderr=subprocess.STDOUT)
         running.append(proc)
         for _ in range(150):

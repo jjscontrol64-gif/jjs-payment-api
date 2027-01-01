@@ -117,6 +117,19 @@ class V1Database {
         }
     }
 
+    /** Independent of the jobs it watches, so switching one of them off is noticed too. */
+    @Bean(destroyMethod="close")
+    @ConditionalOnProperty(name="payments.v1.alerts.enabled", havingValue="true")
+    PaymentAlerts paymentAlerts(Environment env, V1Store migrated) {
+        var every = env.getProperty("payments.v1.alerts.every",Duration.class,Duration.ofMinutes(1));
+        if (every.toSeconds()<1 || every.toMinutes()>2) throw new IllegalStateException("Invalid alert check interval");
+        var writer = source(env.getRequiredProperty(PREFIX+"url"),"jjs_v1_alerter",
+                env.getRequiredProperty(PREFIX+"alerter-password"));
+        return new PaymentAlerts(writer,OrderReadVerifier.client(),"mock",
+                env.getRequiredProperty("payments.v1.alerts.url"),env.getRequiredProperty("payments.v1.alerts.signal-url"))
+                .start(every);
+    }
+
     private static DriverManagerDataSource source(String url, String user, String password) {
         if (password.isBlank()) throw new IllegalStateException("Missing v1 database credential");
         var source = new DriverManagerDataSource(url, user, password);
