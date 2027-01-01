@@ -29,7 +29,8 @@ public final class V1Store implements PaymentRegistry {
                   AND c.audience='payment-api'
                   AND ((c.purpose='CUSTOMER' AND s.scope IN ('payments:read','payments:create',
                                                            'payments:confirm','payments:cancel','payments:reconcile'))
-                    OR (c.purpose='WORKER' AND s.scope='payment-events:read'))
+                    OR (c.purpose='WORKER' AND s.scope='payment-events:read')
+                    OR (c.purpose='OPERATOR' AND s.scope='payments:close'))
             )
             """;
 

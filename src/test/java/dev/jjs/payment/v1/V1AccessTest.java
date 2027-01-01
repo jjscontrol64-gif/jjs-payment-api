@@ -48,6 +48,7 @@ class V1AccessTest {
         admin.sql("CREATE ROLE jjs_v1_deliverer LOGIN").update();
         admin.sql("CREATE ROLE jjs_v1_canceler LOGIN").update();
         admin.sql("CREATE ROLE jjs_v1_recoverer LOGIN").update();
+        admin.sql("CREATE ROLE jjs_v1_closer LOGIN").update();
         admin.sql("CREATE ROLE jjs_v1_approver LOGIN").update();
         admin.sql("CREATE DATABASE jjs_payment_v1 OWNER jjs_v1_owner").update();
         var source = pg.getDatabase("jjs_v1_owner","jjs_payment_v1");

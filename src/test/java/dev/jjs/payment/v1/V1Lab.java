@@ -37,7 +37,7 @@ final class V1Lab implements AutoCloseable {
                 .setServerConfig("log_error_verbosity","terse").setLocaleConfig("locale","C")
                 .setLocaleConfig("encoding","UTF8").start();
         admin = JdbcClient.create(pg.getPostgresDatabase());
-        for (String role : List.of("owner","reader","creator","approver","canceler","deliverer","recoverer")) {
+        for (String role : List.of("owner","reader","creator","approver","canceler","deliverer","recoverer","closer")) {
             admin.sql("CREATE ROLE jjs_v1_"+role+" LOGIN").update();
         }
         admin.sql("CREATE DATABASE jjs_payment_v1 OWNER jjs_v1_owner").update();
@@ -51,7 +51,7 @@ final class V1Lab implements AutoCloseable {
                 .withProperty("payments.v1.creation.digest-secret",secret(1))
                 .withProperty("payments.v1.approval.digest-secret",secret(2))
                 .withProperty("payments.v1.approval.key-secret",secret(3));
-        for (String role : List.of("owner","reader","creator","approver","canceler","deliverer","recoverer")) {
+        for (String role : List.of("owner","reader","creator","approver","canceler","deliverer","recoverer","closer")) {
             env.setProperty("payments.v1.database."+role+"-password",UUID.randomUUID().toString());
         }
         env.setActiveProfiles("mock");

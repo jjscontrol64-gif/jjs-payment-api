@@ -1,5 +1,8 @@
 package dev.jjs.payment;
 
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
@@ -64,6 +67,23 @@ class MockPaymentGateway implements PaymentGateway {
     public Result lookup(String paymentKey, UUID operationId) {
         logRequest("LOOKUP", operationId);
         return find(paymentKey, operationId);
+    }
+
+    @Override
+    public Result lookupOrder(String orderId, UUID operationId) {
+        logRequest("LOOKUP_ORDER", operationId);
+        String key = db.sql("SELECT payment_key FROM mock_pg.approvals WHERE order_id = ?").param(orderId)
+                .query(String.class).optional().orElseThrow(() -> new Uncertain(Issue.NOT_FOUND));
+        return find(key, operationId);
+    }
+
+    @Override
+    public Set<String> orders(Instant from, Instant to, UUID operationId) {
+        logRequest("LIST", operationId);
+        return db.sql("""
+                SELECT order_id FROM mock_pg.approvals a WHERE EXISTS (SELECT 1 FROM mock_pg.requests r
+                    WHERE r.operation = 'CONFIRM' AND r.operation_id = a.operation_id AND r.created_at BETWEEN ? AND ?)
+                """).params(from.atOffset(ZoneOffset.UTC), to.atOffset(ZoneOffset.UTC)).query(String.class).set();
     }
 
     private Result find(String key, UUID operationId) {

@@ -57,7 +57,7 @@ class V1Cancellation {
             if (!fresh) throw new ApprovalStore.Conflict("STATE_CONFLICT");
             V1Approval.requireMock(checked);
             // Checked last, so a slow project reply cannot stretch the limit. Stored results never need it.
-            if (!recentlyAuthenticated(caller)) throw new V1Approval.Reauthenticate();
+            if (!recentlyAuthenticated(caller,maxAuthAge)) throw new V1Approval.Reauthenticate();
             var claimed = store.claim(caller,checked,input,traceId);
             // The claim is committed. This is the only PG write, and the caller of guarded never repeats it.
             return () -> V1Approval.settle(store.base,caller,"payments:cancel",claimed,traceId,() -> gateway.cancel(
@@ -65,7 +65,7 @@ class V1Cancellation {
         });
     }
 
-    private boolean recentlyAuthenticated(PaymentCaller caller) {
+    static boolean recentlyAuthenticated(PaymentCaller caller, Duration maxAuthAge) {
         var now = Instant.now();
         return caller.authTime()!=null && !caller.authTime().isAfter(now)
                 && !caller.authTime().isBefore(now.minus(maxAuthAge));

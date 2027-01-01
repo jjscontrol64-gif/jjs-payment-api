@@ -69,6 +69,22 @@ class V1Database {
                 env.getRequiredProperty("payments.v1.approval.key-secret"));
     }
 
+    @Bean
+    @ConditionalOnProperty(name="payments.v1.closure.enabled", havingValue="true")
+    ClosureStore closureStore(Environment env, V1Store migrated) {
+        // The recovery job settles what a check finds and looks again a day after closing.
+        if (!env.getProperty("payments.v1.approval.enabled",Boolean.class,false)
+                || !env.getProperty("payments.v1.recovery.enabled",Boolean.class,false))
+            throw new IllegalStateException("Closing requires approval and lookup recovery");
+        // Keycloak reports 0 or 1 for a plain login until a stronger level is configured.
+        if (env.getProperty("payments.v1.security.operator-acr","").trim().matches("[01]?"))
+            throw new IllegalStateException("Closing requires a declared MFA level");
+        var writer = source(env.getRequiredProperty(PREFIX+"url"),"jjs_v1_closer",
+                env.getRequiredProperty(PREFIX+"closer-password"));
+        return new ClosureStore(writer,env.getRequiredProperty("payments.v1.approval.digest-secret"),
+                env.getRequiredProperty("payments.v1.approval.key-secret"));
+    }
+
     @Configuration(proxyBeanMethods = false)
     @ConditionalOnProperty(name="payments.v1.delivery.enabled", havingValue="true")
     @org.springframework.scheduling.annotation.EnableScheduling

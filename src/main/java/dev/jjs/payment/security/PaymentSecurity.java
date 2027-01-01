@@ -49,6 +49,8 @@ class PaymentSecurity {
         RequestMatcher reconcile = approval ? paths.matcher(HttpMethod.POST, DETAIL+"/reconcile") : request -> false;
         RequestMatcher cancel = env.getProperty("payments.v1.cancellation.enabled", Boolean.class, false)
                 ? paths.matcher(HttpMethod.POST, DETAIL+"/cancel") : request -> false;
+        RequestMatcher close = env.getProperty("payments.v1.closure.enabled", Boolean.class, false)
+                ? paths.matcher(HttpMethod.POST, "/v1/operations/commands/{id}/close") : request -> false;
         var manager = PaymentAuthentication.from(env, registry.getIfAvailable());
         var bearer = new DefaultBearerTokenResolver();
         var converter = new BearerTokenAuthenticationConverter();
@@ -71,13 +73,14 @@ class PaymentSecurity {
             }
         });
         return stateless(http)
-                .securityMatcher(new OrRequestMatcher(payments, events, create, confirm, cancel, reconcile))
-                .csrf(csrf -> csrf.ignoringRequestMatchers(create, confirm, cancel, reconcile))
+                .securityMatcher(new OrRequestMatcher(payments, events, create, confirm, cancel, reconcile, close))
+                .csrf(csrf -> csrf.ignoringRequestMatchers(create, confirm, cancel, reconcile, close))
                 .authorizeHttpRequests(rules -> rules
                         .requestMatchers(create).hasAuthority("payments:create")
                         .requestMatchers(confirm).hasAuthority("payments:confirm")
                         .requestMatchers(cancel).hasAuthority("payments:cancel")
                         .requestMatchers(reconcile).hasAuthority("payments:reconcile")
+                        .requestMatchers(close).hasAuthority("payments:close")
                         .requestMatchers(payments).hasAuthority("payments:read")
                         .requestMatchers(events).hasAuthority("payment-events:read")
                         .anyRequest().denyAll())

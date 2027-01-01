@@ -31,7 +31,7 @@ def random_key():
 
 def prepare(stack, folder, values, issuer, origins):
     jar, = [p for p in (REPO/"build/libs").glob("*.jar") if not p.name.endswith("-plain.jar")]
-    credentials = {name:secrets.token_urlsafe(36) for name in ("jjs_mock","jjs_v1_owner","jjs_v1_reader","jjs_v1_creator","jjs_v1_approver","jjs_v1_canceler","jjs_v1_deliverer","jjs_v1_recoverer")}
+    credentials = {name:secrets.token_urlsafe(36) for name in ("jjs_mock","jjs_v1_owner","jjs_v1_reader","jjs_v1_creator","jjs_v1_approver","jjs_v1_canceler","jjs_v1_deliverer","jjs_v1_recoverer","jjs_v1_closer")}
 
     def connect(role, dbname):
         password = values["db"] if role=="local_admin" else credentials[role]
@@ -53,7 +53,7 @@ def prepare(stack, folder, values, issuer, origins):
             "creator-password":credentials["jjs_v1_creator"],"approver-password":credentials["jjs_v1_approver"],
             "canceler-password":credentials["jjs_v1_canceler"],
             "deliverer-password":credentials["jjs_v1_deliverer"],
-            "recoverer-password":credentials["jjs_v1_recoverer"]},
+            "recoverer-password":credentials["jjs_v1_recoverer"],"closer-password":credentials["jjs_v1_closer"]},
         "payments.v1.cancellation":{"enabled":True},
         "payments.v1.delivery":{"enabled":True,"targets":{
             "["+name.upper()+"]":dict(url=origin+"/internal/v1/payment-events",client="payment-to-"+name,
@@ -77,7 +77,7 @@ def prepare(stack, folder, values, issuer, origins):
         while running:
             stop(running.pop())
 
-    def launch(lose_reply=False, lose_cancel=False, max_auth_age="5m", recover=False, resend=False):
+    def launch(lose_reply=False, lose_cancel=False, max_auth_age="5m", recover=False, resend=False, close=False):
         """Losing the reply still leaves the mock PG's own decision recorded. Recovery starts after 1 second here."""
         halt()
         proc = subprocess.Popen(["java","-XX:TieredStopAtLevel=1", "-XX:ActiveProcessorCount=2",
@@ -89,6 +89,8 @@ def prepare(stack, folder, values, issuer, origins):
                                  "--payments.v1.cancellation.max-auth-age="+max_auth_age,
                                  "--payments.v1.recovery.enabled="+str(recover).lower(),
                                  "--payments.v1.recovery.resend-cancellations="+str(resend).lower(),
+                                 "--payments.v1.closure.enabled="+str(close).lower(),
+                                 "--payments.v1.security.operator-acr=mfa",
                                  "--payments.stale-after="+("1s" if recover else "90s")],env=env,cwd=folder,
                                 stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         running.append(proc)
@@ -156,9 +158,35 @@ def prepare(stack, folder, values, issuer, origins):
         """The PG will refuse to cancel every payment approved so far."""
         mock.execute("UPDATE mock_pg.approvals SET reject_cancel=true WHERE status='DONE'")
 
-    def block_cancel(blocked):
-        """While blocked, a cancellation fails before the mock PG records anything, as if it never arrived."""
-        mock.execute("ALTER TABLE mock_pg.requests ADD CONSTRAINT unreachable CHECK (operation<>'CANCEL') NOT VALID" if blocked
-                     else "ALTER TABLE mock_pg.requests DROP CONSTRAINT unreachable")
+    def block(operation=None):
+        """While blocked, this kind of request fails before the mock PG records anything, as if it never arrived."""
+        mock.execute("ALTER TABLE mock_pg.requests DROP CONSTRAINT IF EXISTS unreachable")
+        if operation:
+            mock.execute(sql.SQL("ALTER TABLE mock_pg.requests ADD CONSTRAINT unreachable CHECK (operation<>{}) NOT VALID")
+                         .format(sql.Literal(operation)))
+
+    def cancel_outside(pg_order):
+        """Someone cancels in the PG's own console, so no operation of ours is named."""
+        done = mock.execute("""UPDATE mock_pg.approvals SET status='CANCELED',balance_amount=0
+                               WHERE order_id=%s AND status='DONE'""",(pg_order,))
+        check(done.rowcount==1,"canceled outside")
+
+    def add_operator(project, client, subject):
+        with db.transaction():
+            db.execute("""INSERT INTO clients(client_id,project_id,issuer,azp,purpose,audience,enabled)
+                          VALUES (gen_random_uuid(),%s,%s,%s,'OPERATOR','payment-api',true)""",(project,issuer,client))
+            db.execute("""INSERT INTO client_scopes SELECT client_id,project_id,issuer,purpose,'payments:close'
+                          FROM clients WHERE azp=%s""",(client,))
+            db.execute("INSERT INTO operators VALUES (%s,%s,%s,true)",(project,issuer,str(UUID(subject))))
+
+    def age(minutes):
+        """Moves open payments and closure records into the past instead of waiting."""
+        with db.transaction():
+            db.execute("ALTER TABLE commands DISABLE TRIGGER USER")
+            db.execute("UPDATE commands SET started_at=started_at-make_interval(mins => %s) WHERE finished_at IS NULL",(minutes,))
+            db.execute("ALTER TABLE commands ENABLE TRIGGER USER")
+            db.execute("""UPDATE closure_checks SET began_at=began_at-make_interval(mins => %s),
+                          recorded_at=recorded_at-make_interval(mins => %s)""",(minutes,minutes))
+            db.execute("UPDATE closure_rechecks SET due_at=due_at-make_interval(mins => %s)",(minutes,))
     check(totals()==[0,0,0,0,0],"no prepared payments")
-    return totals,db,SimpleNamespace(launch=launch,halt=halt,pg=pg,cancels=cancels,refuse_cancel=refuse_cancel,block_cancel=block_cancel,redeliver=redeliver,enable_delivery=enable_delivery)
+    return totals,db,SimpleNamespace(launch=launch,halt=halt,pg=pg,cancels=cancels,refuse_cancel=refuse_cancel,block=block,cancel_outside=cancel_outside,add_operator=add_operator,age=age,redeliver=redeliver,enable_delivery=enable_delivery)

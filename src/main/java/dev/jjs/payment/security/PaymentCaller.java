@@ -12,7 +12,7 @@ public record PaymentCaller(String project, String issuer, String client, String
         this(project,issuer,client,subject,purpose,null);
     }
 
-    public enum Purpose { CUSTOMER, WORKER }
+    public enum Purpose { CUSTOMER, WORKER, OPERATOR }
 
     @Override public String toString() {
         return "PaymentCaller[" + purpose + "]";

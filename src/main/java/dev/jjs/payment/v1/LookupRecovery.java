@@ -45,7 +45,12 @@ final class LookupRecovery {
                 if (next.isEmpty()) break;
                 String code = look(next.get());
                 // Further lookups would only extend the limit. The rest stay due for the next round.
-                if (code.equals(PaymentGateway.Issue.PG_RATE_LIMITED.name())) break;
+                if (code.equals(PaymentGateway.Issue.PG_RATE_LIMITED.name())) return;
+            }
+            for (int i=0; i<20; i++) {
+                var closed = claimClosed();
+                if (closed.isEmpty()) break;
+                recheck(closed.get());
             }
         } catch (RuntimeException unavailable) {
             LOG.warn("Lookup recovery unavailable; unfinished leases will expire");
@@ -133,6 +138,55 @@ final class LookupRecovery {
                 .params(reply.code(),op.command(),number.get()).update();
         if (!reply.status().equals("UNKNOWN") || reply.code().equals(PaymentGateway.Issue.PG_RATE_LIMITED.name())) return reply;
         return V1Approval.judge(op,() -> gateway.lookup(op.paymentKey(),op.command()));
+    }
+
+    private Optional<Job> claimClosed() {
+        return store.db.sql("""
+                WITH candidate AS (
+                    SELECT command_id FROM payment_v1.closure_rechecks WHERE finished_at IS NULL AND due_at<=now()
+                    ORDER BY due_at,command_id LIMIT 1 FOR UPDATE SKIP LOCKED
+                )
+                UPDATE payment_v1.closure_rechecks r SET attempts=attempts+1,lease=gen_random_uuid(),
+                    due_at=now()+interval '120 seconds'
+                FROM candidate c WHERE c.command_id=r.command_id RETURNING r.command_id,r.lease,r.attempts
+                """).query((r,n) -> new Job(r.getObject(1,UUID.class),r.getObject(2,UUID.class),r.getInt(3))).optional();
+    }
+
+    /** Looks once more, a day after an operator closed a payment. It only reports, and never changes the payment. */
+    private void recheck(Job job) {
+        UUID trace = UUID.randomUUID();
+        String code = "UNAVAILABLE";
+        boolean answered = false;
+        try {
+            record Closed(ApprovalStore.Operation operation, String outcome) {}
+            var closed = store.db.sql("""
+                    SELECT p.project_id,p.payment_id,p.version,p.pg_order_id,p.amount,b.action,c.outcome
+                    FROM payment_v1.closures c JOIN payment_v1.commands b USING(command_id)
+                    JOIN payment_v1.payments p ON (p.project_id,p.payment_id)=(c.project_id,c.payment_id)
+                    WHERE c.command_id=?
+                    """).param(job.command).query((r,n) -> {
+                        String project = r.getString("project_id");
+                        UUID payment = r.getObject("payment_id",UUID.class);
+                        return new Closed(new ApprovalStore.Operation(project,payment,job.command,r.getLong("version"),
+                                r.getString("pg_order_id"),store.paymentKey(project,payment),r.getLong("amount"),
+                                r.getString("action")),r.getString("outcome"));
+                    }).single();
+            var evidence = PgEvidence.gather(store,gateway,closed.operation);
+            code = evidence.code();
+            boolean agrees = evidence.absent() || code.equals(PgEvidence.ELSEWHERE)
+                    || evidence.key().status().equals(closed.outcome);
+            answered = agrees || !evidence.unanswered() && !evidence.unproven();
+            if (answered && !agrees) store.contradict(closed.operation,closed.outcome,code,trace);
+        } catch (RuntimeException failure) {
+            answered = false;
+        }
+        int current = store.db.sql("""
+                UPDATE payment_v1.closure_rechecks SET lease=NULL,result_code=?,due_at=now()+interval '1 hour',
+                    finished_at=CASE WHEN ? THEN clock_timestamp() END
+                WHERE command_id=? AND lease=?
+                """).params(code,answered,job.command,job.lease).update();
+        if (current==1 && !answered && job.attempt==3)
+            LOG.warn("Recheck of a closed payment is still unanswered: command {} last result {}",job.command,code);
     }
 
     private Open open(Job job) {

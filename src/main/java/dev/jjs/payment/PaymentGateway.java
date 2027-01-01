@@ -1,5 +1,7 @@
 package dev.jjs.payment;
 
+import java.time.Instant;
+import java.util.Set;
 import java.util.UUID;
 
 public interface PaymentGateway {
@@ -12,6 +14,11 @@ public interface PaymentGateway {
     Result confirm(Approval approval);
     Result cancel(Cancellation cancellation);
     Result lookup(String paymentKey, UUID operationId);
+
+    // Only closing an approval needs these two. A gateway that cannot answer them completely makes closing impossible.
+    default Result lookupOrder(String orderId, UUID operationId) { throw new Uncertain(Issue.UNAVAILABLE); }
+    /** Every order ID the PG processed in the period, or an exception. Never a partial list. */
+    default Set<String> orders(Instant from, Instant to, UUID operationId) { throw new Uncertain(Issue.UNAVAILABLE); }
 
     record Verdict(String status, String code) {}
 

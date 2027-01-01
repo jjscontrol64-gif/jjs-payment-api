@@ -108,8 +108,8 @@ class V1Approval {
     }
 
     private static class AmountMismatch extends RuntimeException {}
-    private static class Refused extends RuntimeException {}
-    private static class Unavailable extends RuntimeException {}
+    static class Refused extends RuntimeException {}
+    static class Unavailable extends RuntimeException {}
     static class Reauthenticate extends RuntimeException {}
 
     /**

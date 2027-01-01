@@ -10,12 +10,14 @@ import java.util.List;
 import java.util.UUID;
 import javax.crypto.spec.SecretKeySpec;
 import javax.sql.DataSource;
+import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /** Every method is one short transaction. None of them waits for a project or the PG. */
 final class ApprovalStore {
+    private static final org.slf4j.Logger LOG = LoggerFactory.getLogger(ApprovalStore.class);
     final JdbcClient db;
     private final V1Store owned;
     final TransactionTemplate snapshot;
@@ -160,10 +162,12 @@ final class ApprovalStore {
                     """).params(command,attempt,c.project(),id,t.owner).update()!=1) throw new Conflict("ATTEMPT_CONFLICT");
             db.sql("""
                     INSERT INTO payment_v1.commands(command_id,project_id,payment_id,owner_id,issuer,client_id,
-                        action,key_digest,request_digest,digest_version,attempt_digest,status)
-                    VALUES (?,?,?,?,?,?,'CONFIRM',?,?,1,?,'CONFIRMING')
-                    """).params(command,c.project(),id,t.owner,c.issuer(),t.client,digest("key:"+request.key),
-                            requestDigest(t,request),attempt).update();
+                        action,key_digest,request_digest,digest_version,attempt_digest,status,credential_ref)
+                    SELECT ?,p.project_id,p.payment_id,?,?,?,'CONFIRM',?,?,1,?,'CONFIRMING',m.credential_ref
+                    FROM payment_v1.payments p JOIN payment_v1.merchant_accounts m USING(merchant_id)
+                    WHERE p.project_id=? AND p.payment_id=?
+                    """).params(command,t.owner,c.issuer(),t.client,digest("key:"+request.key),
+                            requestDigest(t,request),attempt,c.project(),id).update();
             String ref = "db:"+UUID.randomUUID();
             db.sql("INSERT INTO payment_v1.pg_keys(key_ref,project_id,payment_id,sealed) VALUES (?,?,?,?)")
                     .params(ref,c.project(),id,V1Crypto.seal(vault,request.paymentKey,binding(c.project(),id,ref))).update();
@@ -213,15 +217,18 @@ final class ApprovalStore {
     /** Stores a PG reply for the same command only. Customer or project suspension does not discard it. */
     void finish(Operation op, Verdict verdict, UUID trace) {
         record Row(String status, long version, long sequence) {}
-        tx.executeWithoutResult(status -> {
+        // Stays null unless the command already had a final result.
+        String stored = tx.execute(status -> {
             var row = db.sql("""
                     SELECT status,version,last_sequence AS sequence FROM payment_v1.payments
                     WHERE project_id=? AND payment_id=? AND current_command_id=? FOR UPDATE
                     """).params(op.project,op.payment,op.command).query(Row.class).optional().orElse(null);
-            if (row==null || !List.of("CONFIRMING","CANCELING","UNKNOWN").contains(row.status)) return;
+            if (row==null || !List.of("CONFIRMING","CANCELING","UNKNOWN").contains(row.status))
+                return db.sql("SELECT status FROM payment_v1.commands WHERE command_id=? AND finished_at IS NOT NULL")
+                        .param(op.command).query(String.class).optional().orElse(null);
             boolean settled = !verdict.status().equals("UNKNOWN");
             // A late final reply may settle a newer UNKNOWN. A late unresolved reply adds nothing.
-            if (!settled && row.version!=op.version) return;
+            if (!settled && row.version!=op.version) return null;
             db.sql("""
                     UPDATE payment_v1.commands SET status=?,finished_at=CASE WHEN ? THEN clock_timestamp() END
                     WHERE command_id=?
@@ -238,7 +245,21 @@ final class ApprovalStore {
                         SELECT ?,project_id,payment_id,command_id,event_type,? FROM payment_v1.commands WHERE command_id=?
                         """).params(UUID.randomUUID(),sequence,op.command).update();
             }
+            return null;
         });
+        if (stored==null) return;
+        boolean differs = !verdict.status().equals("UNKNOWN") ? !verdict.status().equals(stored)
+                : stored.equals("FAILED") && verdict.code().equals("PG_UNEXPECTED_CANCEL");
+        if (differs) contradict(op,stored,verdict.code(),trace);
+    }
+
+    /** A final result is never changed afterwards. The disagreement is kept and reported once for a person to judge. */
+    void contradict(Operation op, String stored, String seen, UUID trace) {
+        if (db.sql("""
+                INSERT INTO payment_v1.contradictions(command_id,stored_status,seen_code,trace_id) VALUES (?,?,?,?)
+                ON CONFLICT DO NOTHING
+                """).params(op.command,stored,seen,trace).update()==1)
+            LOG.warn("Final {} contradicts the PG: command {} stored {} seen {}",op.action,op.command,stored,seen);
     }
 
     void history(Operation op, long version, String before, String after, String code, UUID trace) {

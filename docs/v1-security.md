@@ -23,8 +23,9 @@
 | POST /v1/payments, 2026-12-27 추가 | CUSTOMER. payments.v1.creation.enabled가 true일 때만 연결하며 기본은 404 | payments:create |
 | POST /v1/payments/{id}/attempts, /confirm, 2026-12-28 추가 | CUSTOMER. payments.v1.approval.enabled가 true일 때만 연결하며 기본은 404 | payments:confirm |
 | POST /v1/payments/{id}/reconcile, 2026-12-28 추가 | 위와 같음 | payments:reconcile |
+| POST /v1/operations/commands/{commandId}/close, 2026-12-30 추가 | OPERATOR. acr이 payments.v1.security.operator-acr과 같아야 한다. payments.v1.closure.enabled가 true일 때만 연결하며 기본은 404 | payments:close |
 
-등록부의 허용 작업과 토큰 scope에 모두 있는 권한만 부여한다. 조회·생성·승인·재조회 권한은 서로 대신할 수 없다. 정적 클라이언트 매핑은 조회만 허용하므로 결제 생성과 승인에는 [전용 DB 모드](v1-database.md)가 필요하다.
+등록부의 허용 작업과 토큰 scope에 모두 있는 권한만 부여한다. 조회·생성·승인·재조회·종결 권한은 서로 대신할 수 없다. 담당자 토큰으로 고객 경로를, 고객이나 서비스 계정 토큰으로 [종결 경로](v1-database.md#담당자-종결)를 쓸 수 없다. 정적 클라이언트 매핑은 조회만 허용하므로 결제 생성과 승인에는 [전용 DB 모드](v1-database.md)가 필요하다.
 
 **기본 실행은 조회 핸들러를 열지 않는다.** 정적 매핑 시험에서는 올바른 인증도 MVC 도달 후 404를 받는다. 2026-12-27부터 [전용 DB 모드](v1-database.md)는 DB 등록부와 단건 조회 두 개를 활성화한다. 정적 클라이언트 매핑과 동시에 사용할 수 없다. 미구현 쓰기, 목록 조회, 다른 경로는 최종 체인에서 차단한다. 인증 통과만으로 회원·거래·이벤트 접근이 허용되지 않는다.
 

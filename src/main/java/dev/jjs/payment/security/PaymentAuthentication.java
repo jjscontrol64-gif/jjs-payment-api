@@ -38,7 +38,7 @@ import org.springframework.web.client.RestTemplate;
 import tools.jackson.databind.JsonNode;
 
 final class PaymentAuthentication implements AuthenticationManager {
-    record Settings(String issuer, String secret, Map<String, Registration> clients) {
+    record Settings(String issuer, String secret, Map<String, Registration> clients, String operatorAcr) {
         @Override public String toString() { return "Settings[redacted]"; }
     }
 
@@ -46,6 +46,7 @@ final class PaymentAuthentication implements AuthenticationManager {
     private final RestClient online;
     private final PaymentRegistry registry;
     private final String issuer;
+    private final String operatorAcr;
 
     static AuthenticationManager from(Environment env, PaymentRegistry database) {
         if (!env.getProperty("payments.v1.security.enabled", Boolean.class, false)) {
@@ -61,6 +62,7 @@ final class PaymentAuthentication implements AuthenticationManager {
 
     PaymentAuthentication(Settings settings, boolean localMock, PaymentRegistry database) {
         issuer = settings.issuer();
+        operatorAcr = settings.operatorAcr();
         boolean configuredClients = settings.clients() != null && !settings.clients().isEmpty();
         if (issuer == null || settings.secret() == null || settings.secret().isBlank()
                 || (database != null && configuredClients) || (database == null && !configuredClients)) {
@@ -136,8 +138,13 @@ final class PaymentAuthentication implements AuthenticationManager {
         boolean worker = registration.purpose() == PaymentCaller.Purpose.WORKER;
         var scopes = Arrays.asList(scope.split(" "));
         var authorities = new java.util.ArrayList<SimpleGrantedAuthority>();
-        var allowed = worker ? List.of("payment-events:read")
-                : List.of("payments:read","payments:create","payments:confirm","payments:cancel","payments:reconcile");
+        var allowed = switch (registration.purpose()) {
+            case CUSTOMER -> List.of("payments:read","payments:create","payments:confirm","payments:cancel","payments:reconcile");
+            case WORKER -> List.of("payment-events:read");
+            // Without the configured MFA level an operator has no authority at all.
+            case OPERATOR -> operatorAcr != null && !operatorAcr.isBlank() && operatorAcr.equals(jwt.getClaim("acr"))
+                    ? List.of("payments:close") : List.<String>of();
+        };
         if (!worker || jwt.getSubject().equals(registration.workerSubject())) {
             for (String item : allowed) {
                 if (registration.scopes().contains(item) && scopes.contains(item))
