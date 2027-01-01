@@ -45,6 +45,7 @@ def prepare(stack, folder, values, issuer, origins):
         admin.execute(sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(sql.Identifier(role),sql.Literal(secret)))
     admin.execute("CREATE DATABASE jjs_payment_mock OWNER jjs_mock")
     admin.execute("CREATE DATABASE jjs_payment_v1 OWNER jjs_v1_owner")
+    keys = {name:random_key() for name in ("creation","approval","sealing")}
     urls = {k:v+"/internal/v1/orders/verify" for k,v in origins.items()}
     config = {
         "payments.v1.security":dict(enabled=True,issuer=issuer),
@@ -59,8 +60,8 @@ def prepare(stack, folder, values, issuer, origins):
             "["+name.upper()+"]":dict(url=origin+"/internal/v1/payment-events",client="payment-to-"+name,
                 audience=name+"-events",credentialRef=name+"-delivery",secret=values["payment-to-"+name])
             for name,origin in origins.items()}},
-        "payments.v1.creation":{"enabled":True,"digest-secret":random_key()},
-        "payments.v1.approval":{"enabled":True,"digest-secret":random_key(),"key-secret":random_key()},
+        "payments.v1.creation":{"enabled":True,"digest-secret":keys["creation"]},
+        "payments.v1.approval":{"enabled":True,"digest-secret":keys["approval"],"key-secret":keys["sealing"]},
         "server.ssl":{"certificate":(folder/"lab.pem").as_uri(),"certificate-private-key":(folder/"private.pem").as_uri()},
         "payments.v1.orders":{"["+name.upper()+"]":dict(url=url,client="payment-check-"+name,
             audience=name+"-orders",credentialRef=name+"-ref",secret=values["payment-check-"+name])
@@ -72,6 +73,7 @@ def prepare(stack, folder, values, issuer, origins):
     http.trust_env = False
     http.verify = str(folder/"lab.pem")
     running = []
+    log = folder/"payments.log"  # disposable like the folder, kept only to be searched for secrets
 
     def halt():
         while running:
@@ -80,19 +82,20 @@ def prepare(stack, folder, values, issuer, origins):
     def launch(lose_reply=False, lose_cancel=False, max_auth_age="5m", recover=False, resend=False, close=False):
         """Losing the reply still leaves the mock PG's own decision recorded. Recovery starts after 1 second here."""
         halt()
-        proc = subprocess.Popen(["java","-XX:TieredStopAtLevel=1", "-XX:ActiveProcessorCount=2",
-                                 "-Djavax.net.ssl.trustStore="+str(folder/"trust.p12"),
-                                 "-jar",str(jar),"--spring.profiles.active=mock","--server.port=18086",
-                                 "--server.address=127.0.0.1",
-                                 "--payments.mock.lose-confirm-response="+str(lose_reply).lower(),
-                                 "--payments.mock.lose-cancel-response="+str(lose_cancel).lower(),
-                                 "--payments.v1.cancellation.max-auth-age="+max_auth_age,
-                                 "--payments.v1.recovery.enabled="+str(recover).lower(),
-                                 "--payments.v1.recovery.resend-cancellations="+str(resend).lower(),
-                                 "--payments.v1.closure.enabled="+str(close).lower(),
-                                 "--payments.v1.security.operator-acr=mfa",
-                                 "--payments.stale-after="+("1s" if recover else "90s")],env=env,cwd=folder,
-                                stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        with log.open("ab") as output:
+            proc = subprocess.Popen(["java","-XX:TieredStopAtLevel=1", "-XX:ActiveProcessorCount=2",
+                                     "-Djavax.net.ssl.trustStore="+str(folder/"trust.p12"),
+                                     "-jar",str(jar),"--spring.profiles.active=mock","--server.port=18086",
+                                     "--server.address=127.0.0.1",
+                                     "--payments.mock.lose-confirm-response="+str(lose_reply).lower(),
+                                     "--payments.mock.lose-cancel-response="+str(lose_cancel).lower(),
+                                     "--payments.v1.cancellation.max-auth-age="+max_auth_age,
+                                     "--payments.v1.recovery.enabled="+str(recover).lower(),
+                                     "--payments.v1.recovery.resend-cancellations="+str(resend).lower(),
+                                     "--payments.v1.closure.enabled="+str(close).lower(),
+                                     "--payments.v1.security.operator-acr=mfa",
+                                     "--payments.stale-after="+("1s" if recover else "90s")],env=env,cwd=folder,
+                                    stdout=output,stderr=subprocess.STDOUT)
         running.append(proc)
         for _ in range(150):
             check(proc.poll() is None,"JAR startup")
@@ -189,4 +192,4 @@ def prepare(stack, folder, values, issuer, origins):
                           recorded_at=recorded_at-make_interval(mins => %s)""",(minutes,minutes))
             db.execute("UPDATE closure_rechecks SET due_at=due_at-make_interval(mins => %s)",(minutes,))
     check(totals()==[0,0,0,0,0],"no prepared payments")
-    return totals,db,SimpleNamespace(launch=launch,halt=halt,pg=pg,cancels=cancels,refuse_cancel=refuse_cancel,block=block,cancel_outside=cancel_outside,add_operator=add_operator,age=age,redeliver=redeliver,enable_delivery=enable_delivery)
+    return totals,db,SimpleNamespace(launch=launch,halt=halt,pg=pg,cancels=cancels,refuse_cancel=refuse_cancel,block=block,cancel_outside=cancel_outside,add_operator=add_operator,age=age,log=log,private=[*credentials.values(),*keys.values()],redeliver=redeliver,enable_delivery=enable_delivery)

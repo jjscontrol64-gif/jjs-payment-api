@@ -16,6 +16,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Date;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
@@ -29,6 +30,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class V1ClosureAccessTest {
     private final HttpClient http = HttpClient.newHttpClient();
     private final AtomicReference<String> subject = new AtomicReference<>();
+    private final AtomicReference<Boolean> online = new AtomicReference<>(true);
     private String base;
     private String issuer;
     private RSASSASigner signer;
@@ -41,6 +43,7 @@ class V1ClosureAccessTest {
                 .claim("azp",client).claim("typ","Bearer").claim("scope",scope).claim("acr","mfa")
                 .claim("auth_time",now.minusSeconds(5).getEpochSecond());
         changed.forEach(claims::claim);
+        if ("absent".equals(changed.get("acr"))) claims.claim("acr",null);
         var jwt = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256).keyID("one").build(),claims.build());
         jwt.sign(signer);
         return jwt.serialize();
@@ -65,6 +68,7 @@ class V1ClosureAccessTest {
         issuer = "http://127.0.0.1:" + provider.getAddress().getPort() + "/realms/fixture";
         provider.createContext("/realms/fixture/protocol/openid-connect/", exchange -> {
             try (exchange) {
+                if (!online.get()) return; // closes the connection without an answer
                 var bytes = (exchange.getRequestURI().getPath().endsWith("/certs") ? new JWKSet(key.toPublicJWK()).toString()
                         : "{\"active\":true,\"sub\":\"" + subject.get() + "\"}").getBytes(StandardCharsets.UTF_8);
                 exchange.getResponseHeaders().add("Content-Type","application/json");
@@ -102,9 +106,13 @@ class V1ClosureAccessTest {
                 }
                 base = "http://127.0.0.1:" + app.getEnvironment().getRequiredProperty("local.server.port");
                 String close = "payments:close";
+                // The keys are known by now, so only the online check is missing.
                 error(close(token("game-operator","game-admin",close,Map.of())),404,"NOT_FOUND");
+                online.set(false);
+                error(close(token("game-operator","game-admin",close,Map.of())),503,"UNAVAILABLE");
+                online.set(true);
                 error(close(null),401,"UNAUTHENTICATED");
-                for (var acr : new Object[]{"0","1","MFA",1,""})
+                for (var acr : new Object[]{"0","1","MFA",1,"","absent",List.of("mfa"),List.of("mfa","1"),Map.of("value","mfa"),true})
                     error(close(token("game-operator","game-admin",close,Map.of("acr",acr))),403,"FORBIDDEN");
                 error(close(token("game-operator","game-admin","payments:read",Map.of())),403,"FORBIDDEN");
                 error(close(token("game-operator","stranger",close,Map.of())),403,"FORBIDDEN");
