@@ -27,6 +27,12 @@ class MockPaymentGateway implements PaymentGateway {
     }
 
     @Override
+    public String provider() { return "MOCK"; }
+
+    @Override
+    public String browserKey() { return "mock-only"; }
+
+    @Override
     public Result confirm(Approval approval) {
         logRequest("CONFIRM", approval.operationId());
         // Autocommit makes the PG decision durable before we simulate a lost reply.

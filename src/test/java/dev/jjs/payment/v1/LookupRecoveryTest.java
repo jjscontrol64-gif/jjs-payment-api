@@ -36,6 +36,8 @@ import static org.assertj.core.api.Assertions.*;
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class LookupRecoveryTest {
     private final class Pg implements PaymentGateway {
+        @Override public String provider() { return "MOCK"; }
+        @Override public String browserKey() { return "mock-only"; }
         final Map<String,Approval> approvals = new ConcurrentHashMap<>();
         final List<UUID> writes = Collections.synchronizedList(new ArrayList<>());
         final List<UUID> lookups = Collections.synchronizedList(new ArrayList<>());
@@ -83,6 +85,8 @@ class LookupRecoveryTest {
     }
 
     private static final PaymentGateway STOPPED = new PaymentGateway() {
+            @Override public String provider() { return "MOCK"; }
+            @Override public String browserKey() { return "mock-only"; }
         @Override public Result confirm(Approval approval) { throw new StackOverflowError("process ended"); }
         @Override public Result cancel(Cancellation cancellation) { throw new StackOverflowError("process ended"); }
         @Override public Result lookup(String paymentKey, UUID operationId) { throw new AssertionError(); }
@@ -601,6 +605,8 @@ class LookupRecoveryTest {
     @Test
     void aFrozenServerThatWakesUpAfterTheResendCancelsNothingTwice() {
         var frozen = new PaymentGateway() {
+            @Override public String provider() { return "MOCK"; }
+            @Override public String browserKey() { return "mock-only"; }
             @Override public Result confirm(Approval approval) { throw new AssertionError(); }
             @Override public Result lookup(String paymentKey, UUID operationId) { throw new AssertionError(); }
             @Override public Result cancel(Cancellation request) {
@@ -671,6 +677,8 @@ class LookupRecoveryTest {
         recovery = new LookupRecovery(new ApprovalStore(lab.pg.getDatabase("jjs_v1_recoverer","jjs_payment_v1"),
                 lab.env.getProperty("payments.v1.approval.digest-secret"),
                 lab.env.getProperty("payments.v1.approval.key-secret")),new PaymentGateway() {
+            @Override public String provider() { return "MOCK"; }
+            @Override public String browserKey() { return "mock-only"; }
             @Override public Result confirm(Approval approval) { throw new AssertionError(); }
             @Override public Result lookup(String paymentKey, UUID operation) { return refusing.lookup(paymentKey,operation); }
             @Override public Result cancel(Cancellation request) {

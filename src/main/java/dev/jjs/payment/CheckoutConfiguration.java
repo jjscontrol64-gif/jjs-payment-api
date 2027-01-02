@@ -53,7 +53,7 @@ class CheckoutConfiguration {
     @Profile("toss-test & !mock")
     TossPaymentGateway tossGateway(TossKeys keys) {
         return new TossPaymentGateway(URI.create("https://api.tosspayments.com"),
-                keys.secretKey(), Duration.ofSeconds(60));
+                keys.clientKey(), keys.secretKey(), Duration.ofSeconds(60));
     }
 
     // The database name is the one verified against the live connection before migration.

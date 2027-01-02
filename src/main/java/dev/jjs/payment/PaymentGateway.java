@@ -11,6 +11,11 @@ public interface PaymentGateway {
     record Result(String orderId, String paymentKey, long totalAmount, String currency, String status,
                   Long balanceAmount, String cancelStatus, Long cancelAmount) {}
 
+    /** The merchant_accounts.provider whose payments this gateway may handle. Any other payment must be refused. */
+    String provider();
+    /** Public browser setting of the connected merchant. Never a secret. */
+    String browserKey();
+
     Result confirm(Approval approval);
     Result cancel(Cancellation cancellation);
     Result lookup(String paymentKey, UUID operationId);

@@ -25,13 +25,19 @@ class V1Database {
         if (profiles.length == 0) profiles = env.getDefaultProfiles();
         String url = env.getRequiredProperty(PREFIX + "url");
         String issuer = env.getRequiredProperty("payments.v1.security.issuer");
-        if (!Arrays.equals(profiles, new String[]{"mock"}) || !"127.0.0.1".equals(env.getProperty("server.address"))
+        boolean toss = Arrays.equals(profiles, new String[]{"toss-test"});
+        if (!toss && !Arrays.equals(profiles, new String[]{"mock"}) || !"127.0.0.1".equals(env.getProperty("server.address"))
                 || !url.matches("jdbc:postgresql://127[.]0[.]0[.]1:[0-9]{1,5}/jjs_payment_v1")
                 || !env.getProperty("payments.v1.security.enabled", Boolean.class, false)
                 || env.getRequiredProperty("payments.v1.security.secret").isBlank()
                 || !issuer.matches("(https://[A-Za-z0-9.-]+|http://127[.]0[.]0[.]1)(:[0-9]{1,5})?/realms/[A-Za-z0-9_-]+")
                 || Binder.get(env).bind("payments.v1.security.clients", Bindable.mapOf(String.class, Object.class)).isBound()) {
-            throw new IllegalStateException("Expected isolated v1 database with DB-backed authentication on local mock");
+            throw new IllegalStateException("Expected isolated v1 database with DB-backed authentication on local mock or toss-test");
+        }
+        // Toss payment window keys cannot look up an order ID, and two 60 second calls would outlive a lookup lease.
+        if (toss && (env.getProperty("payments.v1.closure.enabled",Boolean.class,false)
+                || env.getProperty("payments.v1.recovery.resend-cancellations",Boolean.class,false))) {
+            throw new IllegalStateException("Closing and cancel resends are not available with Toss");
         }
         var owner = source(url, "jjs_v1_owner", env.getRequiredProperty(PREFIX + "owner-password"));
         var reader = source(url, "jjs_v1_reader", env.getRequiredProperty(PREFIX + "reader-password"));
@@ -125,7 +131,8 @@ class V1Database {
         if (every.toSeconds()<1 || every.toMinutes()>2) throw new IllegalStateException("Invalid alert check interval");
         var writer = source(env.getRequiredProperty(PREFIX+"url"),"jjs_v1_alerter",
                 env.getRequiredProperty(PREFIX+"alerter-password"));
-        return new PaymentAlerts(writer,OrderReadVerifier.client(),"mock",
+        return new PaymentAlerts(writer,OrderReadVerifier.client(),
+                env.matchesProfiles("toss-test") ? "toss-test" : "mock",
                 env.getRequiredProperty("payments.v1.alerts.url"),env.getRequiredProperty("payments.v1.alerts.signal-url"))
                 .start(every);
     }

@@ -44,6 +44,8 @@ class PaymentAlertsTest {
             "closure_rechecks","contradictions","pg_keys","attempts");
 
     private static final class Pg implements PaymentGateway {
+        @Override public String provider() { return "MOCK"; }
+        @Override public String browserKey() { return "mock-only"; }
         final Map<String,Result> book = new ConcurrentHashMap<>();
         volatile boolean stopped;
         @Override public Result confirm(Approval a) {

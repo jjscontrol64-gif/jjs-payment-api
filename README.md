@@ -4,7 +4,7 @@
 
 **현재 운영 투입 불가.** 위 구조는 개발 목표다. Keycloak 연동, 프로젝트·회원별 인가와 모의 승인은 [로컬 전용 v1](docs/v1-database.md)에서만 검증했다. v1 결과 전달과 가상 지급은 로컬 모의 거래만 지원한다. v1 전액 취소는 이행하지 않은 주문에 한해 모의 PG로만 지원한다. 결과가 불확실한 거래는 [자동 조회](docs/v1-database.md#자동-조회)로 복구하고, 취소는 정한 조건에서 [같은 작업 번호로 다시 보낸다](docs/v1-database.md#취소-자동-재전송). 그래도 끝나지 않는 거래는 서버가 PG 근거를 확인한 뒤 [담당자가 종결한다](docs/v1-database.md#담당자-종결). 세 기능은 기본으로 꺼져 있다. [운영 투입 기준](docs/jjs-payment-api-plan.md#운영-투입-기준)을 검증할 때까지 로컬 테스트 환경에서만 실행한다.
 
-현재 구현은 10,000원 카드 일시불 테스트 주문, 전액 취소와 응답 유실 복구를 지원한다. 기본 `mock`과 토스 결제창형 `toss-test`는 모두 테스트용이다. 브라우저는 모의 인증으로, 토스 요청은 로컬 대역으로 검증했다. 토스 테스트 상점 거래와 개발자센터 대조는 아직 수행하지 않았다.
+현재 구현은 10,000원 카드 일시불 테스트 주문, 전액 취소와 응답 유실 복구를 지원한다. 기본 `mock`과 토스 결제창형 `toss-test`는 모두 테스트용이다. 2026-12-27에 토스 테스트 서버로 10,000원 카드 승인 1건과 전액 취소 1건을 실행했고, 두 단계 모두 토스의 결제 키 조회 결과와 DB가 일치했다. 이 확인은 v1 이전 흐름에서 했다. 개발자센터 화면 대조는 하지 않았다. 토스를 v1에 잇는 [연결](docs/v1-database.md#토스-테스트-연결)은 가짜 토스 서버로 검증했고, 2027-01-02에 실제 테스트 승인과 전액 취소를 한 건씩 확인했다.
 
 [기획서](docs/jjs-payment-api-plan.md) · [보안·인증 설계](../jjs-platform-docs/security/security-auth-plan.md) · [AI 개발·검증 절차](../jjs-platform-docs/development/ai-development-community-insights.md) · [초기 검토 기록](docs/jjs-payment-api-review.md) · [시연 가이드](docs/demo-guide.md) · [검증 결과와 남은 작업](docs/handoff.md)
 
@@ -307,7 +307,7 @@ $env:JJS_TOSS_TEST_SECRET_KEY = [Net.NetworkCredential]::new('', (Read-Host 'Tes
 
 ## 테스트
 
-2026-12-20 Windows x64에서 PostgreSQL 17.12 통합 테스트와 로컬 HTTP 테스트를 포함해 **Java 53건, JavaScript 8건, 총 61건 통과**. 기존 58건과 로그 검증 3건 모두 실패·오류·건너뜀 0건이다. 실제 토스 결제창 인증과 개발자센터 대조는 미수행이다.
+2026-12-20 Windows x64에서 PostgreSQL 17.12 통합 테스트와 로컬 HTTP 테스트를 포함해 **Java 53건, JavaScript 8건, 총 61건 통과**. 기존 58건과 로그 검증 3건 모두 실패·오류·건너뜀 0건이다. 당시에는 실제 토스 결제를 하지 않았고, 2026-12-27에 토스 테스트 서버로 10,000원 카드 승인 1건과 전액 취소 1건을 실행했고, 두 단계 모두 토스의 결제 키 조회 결과와 DB가 일치했다.
 
 전체 Java 검증은 `.\gradlew.bat clean build`로 실행한다. SDK 이벤트와 보류 안내 테스트는 Node.js 22.17.0에서 별도 실행했다. 앱 실행에는 Node.js가 필요 없다. [5차 검증 기록](docs/handoff.md)에 시나리오별 결과, 결함 재현과 한계를 정리했다.
 

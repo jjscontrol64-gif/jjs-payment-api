@@ -55,7 +55,7 @@ class V1Closure {
             if (!V1Cancellation.recentlyAuthenticated(caller,maxAuthAge)) throw new V1Approval.Reauthenticate();
             var open = store.inspect(caller,command);
             if (open.finished()) return () -> ResponseEntity.ok(open.answer());
-            // The only connected gateway is the local mock.
+            // Only the local mock can answer everything closing needs. V1Database refuses closing with Toss.
             if (!"MOCK".equals(open.provider())) throw new V1Approval.Unavailable();
             if (!open.due()) throw new ApprovalStore.Conflict("TOO_EARLY");
             if (!open.sameKey()) throw new ApprovalStore.Conflict("CREDENTIAL_CHANGED");

@@ -37,6 +37,8 @@ class V1ClosureTest {
 
     /** A PG whose ledger a test can edit. Reads and writes are counted apart. */
     private final class Pg implements PaymentGateway {
+        @Override public String provider() { return "MOCK"; }
+        @Override public String browserKey() { return "mock-only"; }
         final Map<String,Result> book = new ConcurrentHashMap<>();
         final Set<UUID> ownCancellations = ConcurrentHashMap.newKeySet();
         final List<String> reads = Collections.synchronizedList(new ArrayList<>());
@@ -92,6 +94,8 @@ class V1ClosureTest {
     }
 
     private static final PaymentGateway STOPPED = new PaymentGateway() {
+            @Override public String provider() { return "MOCK"; }
+            @Override public String browserKey() { return "mock-only"; }
         @Override public Result confirm(Approval approval) { throw new StackOverflowError("process ended"); }
         @Override public Result cancel(Cancellation cancellation) { throw new StackOverflowError("process ended"); }
         @Override public Result lookup(String paymentKey, UUID operationId) { throw new AssertionError(); }

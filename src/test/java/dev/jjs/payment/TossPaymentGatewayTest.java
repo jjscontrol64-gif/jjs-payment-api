@@ -65,7 +65,7 @@ class TossPaymentGatewayTest {
         });
         server.start();
         gateway = new TossPaymentGateway(URI.create("http://127.0.0.1:" + server.getAddress().getPort()),
-                secret, Duration.ofSeconds(3));
+                "test_gck_example", secret, Duration.ofSeconds(3));
     }
 
     @AfterEach
@@ -168,7 +168,7 @@ class TossPaymentGatewayTest {
     @Test
     void timeoutAfterHeadersDoesNotRepeatPost() {
         gateway = new TossPaymentGateway(URI.create("http://127.0.0.1:" + server.getAddress().getPort()),
-                secret, Duration.ofSeconds(1));
+                "test_gck_example", secret, Duration.ofSeconds(1));
         stall = true;
         try {
             assertThatThrownBy(this::confirm).isInstanceOf(PaymentGateway.Uncertain.class).hasMessage("PG_TIMEOUT");

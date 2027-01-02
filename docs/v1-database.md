@@ -124,7 +124,7 @@
 
 ## 실행 경계
 
-기본값은 비활성이다. 기존 [mock과 toss-test 설정](../README.md#기존-db로-앱-실행), V1·V3 공통 경로, V2·V4 mock 경로 및 기존 이력을 보존한다. v1은 명시적으로 활성화한 로컬 단일 mock 앱에만 연결한다. 기존 mock API와 v1은 각각 다른 DB와 계정으로 실행한다. 기존 거래에 프로젝트나 회원을 추정해 넣지 않는다.
+기본값은 비활성이다. 기존 [mock과 toss-test 설정](../README.md#기존-db로-앱-실행), V1·V3 공통 경로, V2·V4 mock 경로 및 기존 이력을 보존한다. v1은 명시적으로 활성화한 로컬 앱에서 mock이나 toss-test 중 하나의 프로필로만 시작한다. 기존 mock API와 v1은 각각 다른 DB와 계정으로 실행한다. 기존 거래에 프로젝트나 회원을 추정해 넣지 않는다.
 
 [기동 검사](../src/main/java/dev/jjs/payment/v1/V1Database.java)는 별도 DataSource로 전용 DB와 로그인 계정을 확인한다. 전용 [V5](../src/main/resources/db/payment-v1/V5__project_registry_and_owned_payments.sql)는 payment_v1 스키마와 그 안의 독립 flyway_schema_history를 사용한다. 신규 이력의 첫 버전은 5다. 기존 DB에서 4 다음에 실행하는 방식은 지원하지 않는다. [Flyway 탐색 경로](https://documentation.red-gate.com/flyway/reference/configuration/flyway-locations-setting)와 [PostgreSQL 스키마](https://www.postgresql.org/docs/17/ddl-schemas.html)를 참고한다.
 
@@ -269,7 +269,18 @@ FROM payment_v1.closures c JOIN payment_v1.closure_rechecks r USING (command_id)
 LEFT JOIN payment_v1.contradictions x USING (command_id) ORDER BY c.closed_at DESC;
 ```
 
-**아직 실제 담당자에게 열 수 없다.** Keycloak의 MFA 단계와 등급 설정은 일회용 시험 realm에만 있다. 담당자 화면과 관리 경로의 별도 네트워크 제한은 없다. 토스 연결에는 주문번호 조회와 거래 목록이 구현되지 않아 종결을 요청해도 거부된다. 로컬 모의 PG에서만 쓴다.
+**아직 실제 담당자에게 열 수 없다.** Keycloak의 MFA 단계와 등급 설정은 일회용 시험 realm에만 있다. 담당자 화면과 관리 경로의 별도 네트워크 제한은 없다. 토스 연결에는 주문번호 조회와 거래 목록이 없어 종결 기능을 켤 수 없다. 로컬 모의 PG에서만 쓴다.
+
+## 토스 테스트 연결
+
+기본값은 모의 PG다. v1을 toss-test 프로필로 시작하면 승인, 결제 키 조회, 전액 취소를 토스 테스트 서버로 보낸다. 범위와 실패 조건은 [토스 연결 범위](../../jjs-platform-docs/architecture/toss-v1-connection.md)에 있다.
+
+- **상점 일치** — 연결된 [PG](../src/main/java/dev/jjs/payment/PaymentGateway.java)와 거래의 상점이 다르면 시도, 승인, 취소, 재조회를 503으로 거부하고 자동 조회 대상에서도 뺀다. 상점을 등록할 때 merchant_accounts.provider를 TOSS로 넣는다.
+- **키** — test_gck_와 test_gsk_가 아니면 시작하지 않는다. 시도 응답에는 브라우저용 클라이언트 키만 들어간다. 토스 주소를 바꾸는 설정은 없다.
+- **제외한 기능** — 토스에서는 담당자 종결이나 취소 자동 재전송을 켜면 시작을 거부한다. 결제창형 키로는 주문번호 조회를 할 수 없고, 60초 호출 두 번은 조회 처리권 120초를 넘길 수 있다.
+- **끝낼 수 없는 거래** — 승인 응답을 잃고 조회도 미발견이면 UNKNOWN에 남는다. 승인을 다시 보내거나 실패로 바꾸지 않는다.
+
+DB 마이그레이션, 결제 API와 이벤트 형식은 바뀌지 않는다. 되돌리려면 mock 프로필로 시작한다. 두 프로필이 같은 v1 DB를 써도 서로의 거래를 PG로 보내지 않지만, 일회용 DB를 따로 쓰는 것을 기본으로 한다.
 
 ## 결제 알림
 
@@ -395,3 +406,13 @@ clean build에서 Java 104건 통과, 실패·건너뜀 0건. JavaScript 14건 �
 - 확인 기록 SQL은 임시 PostgreSQL에서 psql로 실행했다. 허용하지 않는 사유는 거부됐고 없는 번호는 0건이었다.
 - [HTTPS 통합 시험](../../jjs-platform-samples/acceptance.md)에서 미확정 취소, 담당자 종결, Keycloak 중단으로 늦어진 결과를 알리고 해소했다. 메시지와 로그에서 비밀값과 결제 키는 나오지 않았다.
 - 실제 메신저와 메일, 신호가 끊긴 것을 알아챌 외부 감시, 계획된 중단, 거래가 많이 쌓였을 때의 조회 시간, 독립 검토는 남아 있다.
+
+## 2027-01-02 토스 연결 검증 기록
+
+자동 시험은 로컬 가짜 토스 서버만 사용했다. 실제 토스 테스트는 마지막에 한 번 진행했다.
+
+- 실제 PostgreSQL과 실제 토스 호출 코드, 127.0.0.1의 가짜 토스로 [연결 시험](../src/test/java/dev/jjs/payment/v1/TossV1Test.java) 19건을 통과했다. 승인·취소 응답 유실, 동시 승인 6건, 금액·주문번호·통화 불일치, 카드 거절, 처리권 저장 뒤 종료, 조회 실패와 미발견, 잘못된 키, 상점 불일치를 포함한다. 어느 경우에도 승인 요청은 한 번이었다.
+- 추가한 보호 장치에 결함 7개를 하나씩 넣었다. 결제 서버의 상점 일치 검사, 조회 일정의 상점 확인, 제외 기능의 시작 거부, 응답 금액 비교와 샘플의 paymentType, 복귀 금액, 실패 코드 검사다. 처음에는 응답 금액 비교를 없애도 시험이 통과했다. 가짜 응답의 잔액이 달라 다른 검사에서 먼저 걸렸기 때문이다. 시험을 고친 뒤 7개를 모두 검출했고 코드는 원래대로 되돌렸다.
+- clean build 15분 12초, Java 238건·JavaScript 14건 통과. 실패·오류·건너뜀 0건이다. 모의 PG의 [HTTPS 통합 시험](../../jjs-platform-samples/acceptance.md)도 기존 횟수 그대로 통과했다.
+- 같은 날 실제 토스 테스트에서 10,000원 승인 1건과 전액 취소 1건이 확정됐다. 카드 인증은 사용자가 했다. 결과 이벤트는 승인과 취소 1건씩이고, 결제 서버 로그에서 오류와 비밀값은 나오지 않았다. 토스에 따로 조회해 대조하지 않았고 요청 수는 작업 건수로 추론했다.
+- 토스의 실제 오류 응답, 미발견 거래를 끝내는 방법, 부하와 독립 검토는 남아 있다.

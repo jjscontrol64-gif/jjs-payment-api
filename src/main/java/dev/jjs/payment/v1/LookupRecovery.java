@@ -57,7 +57,7 @@ final class LookupRecovery {
         }
     }
 
-    // The only connected gateway is the local mock. Never look up another provider's payment through it.
+    // One gateway is connected at a time. Never look up another provider's payment through it.
     private void enroll() {
         store.db.sql("""
                 INSERT INTO payment_v1.lookups(command_id,project_id,payment_id)
@@ -65,11 +65,11 @@ final class LookupRecovery {
                 JOIN payment_v1.payments p ON (p.project_id,p.payment_id,p.current_command_id)
                                              =(b.project_id,b.payment_id,b.command_id)
                 JOIN payment_v1.merchant_accounts m USING(merchant_id)
-                WHERE b.finished_at IS NULL AND b.action IN ('CONFIRM','CANCEL') AND m.provider='MOCK'
+                WHERE b.finished_at IS NULL AND b.action IN ('CONFIRM','CANCEL') AND m.provider=?
                   AND b.started_at<=now()-make_interval(secs => ?)
                   AND NOT EXISTS (SELECT 1 FROM payment_v1.lookups l WHERE l.command_id=b.command_id)
                 ORDER BY b.started_at LIMIT 100 ON CONFLICT DO NOTHING
-                """).param(staleAfter).update();
+                """).params(gateway.provider(),staleAfter).update();
     }
 
     // The lease outlives the longest gateway call. A crash only delays the next lookup.
@@ -77,13 +77,16 @@ final class LookupRecovery {
         return store.db.sql("""
                 WITH candidate AS (
                     SELECT l.command_id FROM payment_v1.lookups l JOIN payment_v1.commands b USING(command_id)
-                    WHERE b.finished_at IS NULL AND l.due_at<=now()
+                    JOIN payment_v1.payments p ON (p.project_id,p.payment_id)=(b.project_id,b.payment_id)
+                    JOIN payment_v1.merchant_accounts m USING(merchant_id)
+                    WHERE b.finished_at IS NULL AND l.due_at<=now() AND m.provider=?
                     ORDER BY l.due_at,l.command_id LIMIT 1 FOR UPDATE OF l SKIP LOCKED
                 )
                 UPDATE payment_v1.lookups l SET attempts=attempts+1,lease=gen_random_uuid(),
                     due_at=now()+interval '120 seconds'
                 FROM candidate c WHERE c.command_id=l.command_id RETURNING l.command_id,l.lease,l.attempts
-                """).query((r,n) -> new Job(r.getObject(1,UUID.class),r.getObject(2,UUID.class),r.getInt(3))).optional();
+                """).param(gateway.provider())
+                .query((r,n) -> new Job(r.getObject(1,UUID.class),r.getObject(2,UUID.class),r.getInt(3))).optional();
     }
 
     /** Statements commit one by one. The lookup itself holds neither a connection nor a lock. */
@@ -143,13 +146,16 @@ final class LookupRecovery {
     private Optional<Job> claimClosed() {
         return store.db.sql("""
                 WITH candidate AS (
-                    SELECT command_id FROM payment_v1.closure_rechecks WHERE finished_at IS NULL AND due_at<=now()
-                    ORDER BY due_at,command_id LIMIT 1 FOR UPDATE SKIP LOCKED
+                    SELECT r.command_id FROM payment_v1.closure_rechecks r JOIN payment_v1.closures c USING(command_id)
+                    JOIN payment_v1.payments p ON (p.project_id,p.payment_id)=(c.project_id,c.payment_id)
+                    JOIN payment_v1.merchant_accounts m USING(merchant_id)
+                    WHERE r.finished_at IS NULL AND r.due_at<=now() AND m.provider=?
+                    ORDER BY r.due_at,r.command_id LIMIT 1 FOR UPDATE OF r SKIP LOCKED
                 )
                 UPDATE payment_v1.closure_rechecks r SET attempts=attempts+1,lease=gen_random_uuid(),
                     due_at=now()+interval '120 seconds'
                 FROM candidate c WHERE c.command_id=r.command_id RETURNING r.command_id,r.lease,r.attempts
-                """).query((r,n) -> new Job(r.getObject(1,UUID.class),r.getObject(2,UUID.class),r.getInt(3))).optional();
+                """).param(gateway.provider()).query((r,n) -> new Job(r.getObject(1,UUID.class),r.getObject(2,UUID.class),r.getInt(3))).optional();
     }
 
     /** Looks once more, a day after an operator closed a payment. It only reports, and never changes the payment. */

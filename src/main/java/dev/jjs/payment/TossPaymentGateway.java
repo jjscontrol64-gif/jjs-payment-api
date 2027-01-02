@@ -23,19 +23,27 @@ final class TossPaymentGateway implements PaymentGateway {
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private final HttpClient client;
     private final URI origin;
+    private final String clientKey;
     private final String authorization;
     private final Duration timeout;
 
-    TossPaymentGateway(URI origin, String secret, Duration timeout) {
+    TossPaymentGateway(URI origin, String clientKey, String secret, Duration timeout) {
         if (Boolean.getBoolean("jdk.httpclient.enableAllMethodRetry")) {
             throw new IllegalStateException("POST retries must be disabled");
         }
         this.origin = origin;
+        this.clientKey = clientKey;
         this.timeout = timeout;
         authorization = "Basic " + Base64.getEncoder().encodeToString((secret + ":").getBytes(StandardCharsets.UTF_8));
         client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(Duration.ofSeconds(5)).followRedirects(HttpClient.Redirect.NEVER).build();
     }
+
+    @Override
+    public String provider() { return "TOSS"; }
+
+    @Override
+    public String browserKey() { return clientKey; }
 
     @Override
     public Result confirm(Approval request) {

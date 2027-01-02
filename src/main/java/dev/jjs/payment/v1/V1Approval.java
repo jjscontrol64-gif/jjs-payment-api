@@ -53,8 +53,8 @@ class V1Approval {
             boolean ready = ready(checked);
             authorize(caller,payment,CONFIRM,null,checked,ready ? "ATTEMPT" : "REPLAY");
             if (!ready) throw new ApprovalStore.Conflict("STATE_CONFLICT");
-            requireMock(checked);
-            var issued = store.issue(caller,checked.target(),attemptTtl);
+            requireMerchant(checked,gateway);
+            var issued = store.issue(caller,checked.target(),attemptTtl,gateway.browserKey());
             return () -> ResponseEntity.status(201).body(issued);
         });
     }
@@ -81,7 +81,7 @@ class V1Approval {
             if (!fresh) throw new ApprovalStore.Conflict("STATE_CONFLICT");
             if (input.amount()!=checked.target().row().snapshot().amount()) throw new AmountMismatch();
             if (!input.pgOrder().equals(checked.target().pgOrder())) throw new ApprovalStore.Conflict("ATTEMPT_CONFLICT");
-            requireMock(checked);
+            requireMerchant(checked,gateway);
             var claimed = store.claim(caller,checked,input,traceId);
             // The claim is committed. This is the only PG write, and the caller of guarded never repeats it.
             return () -> settle(store,caller,CONFIRM,claimed,traceId,() -> gateway.confirm(new PaymentGateway.Approval(
@@ -100,7 +100,7 @@ class V1Approval {
             boolean pending = "PENDING".equals(now.outcome());
             authorize(caller,payment,RECONCILE,null,checked,pending ? "RECONCILE" : "REPLAY");
             if (!pending) throw new ApprovalStore.Conflict("STATE_CONFLICT");
-            requireMock(checked);
+            requireMerchant(checked,gateway);
             var unresolved = store.recover(caller,checked.target(),staleAfter);
             return () -> settle(store,caller,RECONCILE,unresolved,traceId,
                     () -> gateway.lookup(unresolved.paymentKey(),unresolved.command()));
@@ -187,9 +187,9 @@ class V1Approval {
 
     private static boolean ready(ApprovalStore.Candidate checked) { return "READY".equals(checked.target().status()); }
 
-    // The only connected gateway is the local mock. Never send another merchant's payment through it.
-    static void requireMock(ApprovalStore.Candidate checked) {
-        if (!"MOCK".equals(checked.target().provider())) throw new Unavailable();
+    // One gateway is connected at a time. Never send another provider's payment through it.
+    static void requireMerchant(ApprovalStore.Candidate checked, PaymentGateway gateway) {
+        if (!gateway.provider().equals(checked.target().provider())) throw new Unavailable();
     }
 
     static ResponseEntity<?> answer(V1Store.Snapshot result) {

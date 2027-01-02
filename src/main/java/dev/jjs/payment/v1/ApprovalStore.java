@@ -123,7 +123,7 @@ final class ApprovalStore {
         if (!checked.equals(load(c,paymentId(checked),scope))) throw new Changed();
     }
 
-    Attempt issue(PaymentCaller c, Target checked, Duration ttl) {
+    Attempt issue(PaymentCaller c, Target checked, Duration ttl, String browserKey) {
         return tx.execute(status -> {
             hold(c,"payments:confirm",checked);
             db.sql("""
@@ -139,7 +139,7 @@ final class ApprovalStore {
                     .query(OffsetDateTime.class).single();
             var p = checked.row.snapshot();
             return new Attempt(p.paymentId(),id,expires.toInstant(),checked.pgOrder,checked.orderName,p.amount(),
-                    p.currency(),"mock-only");
+                    p.currency(),browserKey);
         });
     }
 

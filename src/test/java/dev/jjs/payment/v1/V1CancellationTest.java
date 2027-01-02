@@ -31,6 +31,8 @@ import static org.assertj.core.api.Assertions.*;
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class V1CancellationTest {
     private static final class Pg implements PaymentGateway {
+        @Override public String provider() { return "MOCK"; }
+        @Override public String browserKey() { return "mock-only"; }
         final List<Cancellation> cancels = Collections.synchronizedList(new ArrayList<>());
         final List<UUID> lookups = Collections.synchronizedList(new ArrayList<>());
         volatile Approval approval;

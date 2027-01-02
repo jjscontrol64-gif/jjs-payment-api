@@ -55,7 +55,7 @@ class V1Cancellation {
                 return () -> V1Approval.answer(store.base.result(caller,payment,"payments:cancel",checked.keyed().command()));
             }
             if (!fresh) throw new ApprovalStore.Conflict("STATE_CONFLICT");
-            V1Approval.requireMock(checked);
+            V1Approval.requireMerchant(checked,gateway);
             // Checked last, so a slow project reply cannot stretch the limit. Stored results never need it.
             if (!recentlyAuthenticated(caller,maxAuthAge)) throw new V1Approval.Reauthenticate();
             var claimed = store.claim(caller,checked,input,traceId);

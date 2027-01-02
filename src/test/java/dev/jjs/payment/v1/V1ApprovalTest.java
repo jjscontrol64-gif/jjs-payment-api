@@ -34,6 +34,8 @@ class V1ApprovalTest {
 
     /** Behaves like a PG ledger: a decision can exist although its reply was lost. */
     private static final class Pg implements PaymentGateway {
+        @Override public String provider() { return "MOCK"; }
+        @Override public String browserKey() { return "mock-only"; }
         final List<Approval> confirms = Collections.synchronizedList(new ArrayList<>());
         final List<UUID> lookups = Collections.synchronizedList(new ArrayList<>());
         volatile Function<Approval,Result> onConfirm;
